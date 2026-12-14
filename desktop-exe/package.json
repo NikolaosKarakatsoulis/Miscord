@@ -1,22 +1,43 @@
 {
   "name": "miscord-desktop",
   "version": "1.0.0",
-  "description": "Miscord Desktop App for macOS",
+  "description": "Miscord Electron desktop client for Windows",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build-mac": "electron-builder --mac"
+    "dist": "electron-builder --win --x64"
+  },
+  "devDependencies": {
+    "electron-builder": "^25.0.0",
+    "electron": "^33.0.0"
   },
   "build": {
     "appId": "com.miscord.desktop",
     "productName": "Miscord",
-    "mac": {
-      "target": "dmg",
-      "category": "public.app-category.social-networking"
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "picker.html",
+      "build/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
     }
-  },
-  "devDependencies": {
-    "electron": "^33.0.0",
-    "electron-builder": "^25.1.8"
   }
 }
