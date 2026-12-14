@@ -885,7 +885,15 @@ function App() {
     }
   };
 
-  // --- VOICE & FULL HD 1080P 60FPS IN-APP SCREEN SHARE ---
+  // --- VOICE & SCREEN SHARE (WITH TRAY RED DOT & RESOLUTION/FPS PREFS) ---
+  const notifyDesktopTraySpeaking = (isSpeaking) => {
+    try {
+      if (window?.miscordDesktop?.setVoiceSpeaking) {
+        window.miscordDesktop.setVoiceSpeaking(Boolean(isSpeaking));
+      }
+    } catch (e) {}
+  };
+
   const startVoiceActivityDetector = (stream, voiceKey) => {
     stopVoiceActivityDetector();
     const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -902,11 +910,12 @@ function App() {
       analyser.getByteFrequencyData(dataArray);
       const average = dataArray.reduce((a, b) => a + b, 0) / dataArray.length;
       const audioTrack = stream.getAudioTracks()[0];
-      const isCurrentlySpeaking = audioTrack && audioTrack.enabled && average > 12;
+      const isCurrentlySpeaking = Boolean(audioTrack && audioTrack.enabled && average > 12);
 
       if (isCurrentlySpeaking !== wasSpeaking) {
         wasSpeaking = isCurrentlySpeaking;
         socket.emit("speaking_state", { voiceKey, isSpeaking: isCurrentlySpeaking });
+        notifyDesktopTraySpeaking(isCurrentlySpeaking);
       }
     }, 120);
   };
@@ -917,9 +926,24 @@ function App() {
       audioContextRef.current.close().catch(() => {});
       audioContextRef.current = null;
     }
+    notifyDesktopTraySpeaking(false);
   };
 
-  const boostVideoBitrate = async (pc) => {
+  const getSavedStreamPrefs = () => {
+    try {
+      const raw = localStorage.getItem("miscord_stream_prefs");
+      const parsed = raw ? JSON.parse(raw) : {};
+      return {
+        width: Number(parsed.width) || 1920,
+        height: Number(parsed.height) || 1080,
+        fps: Number(parsed.fps) || 60,
+      };
+    } catch {
+      return { width: 1920, height: 1080, fps: 60 };
+    }
+  };
+
+  const boostVideoBitrate = async (pc, maxFps = 60) => {
     try {
       const senders = pc.getSenders();
       for (const sender of senders) {
@@ -927,7 +951,7 @@ function App() {
           const params = sender.getParameters();
           if (!params.encodings) params.encodings = [{}];
           params.encodings[0].maxBitrate = 6000000;
-          params.encodings[0].maxFramerate = 60;
+          params.encodings[0].maxFramerate = maxFps;
           await sender.setParameters(params);
         }
       }
@@ -940,8 +964,9 @@ function App() {
 
     localStreamRef.current.getTracks().forEach((track) => pc.addTrack(track, localStreamRef.current));
     if (screenStreamRef.current) {
+      const prefs = getSavedStreamPrefs();
       screenStreamRef.current.getTracks().forEach((track) => pc.addTrack(track, screenStreamRef.current));
-      boostVideoBitrate(pc);
+      boostVideoBitrate(pc, prefs.fps);
     }
 
     pc.ontrack = (event) => {
@@ -1001,20 +1026,32 @@ function App() {
     }
 
     try {
+      const initialPrefs = getSavedStreamPrefs();
       const screenStream = await navigator.mediaDevices.getDisplayMedia({
         video: {
-          width: { ideal: 1920, max: 1920 },
-          height: { ideal: 1080, max: 1080 },
-          frameRate: { ideal: 60, max: 60 },
+          width: { ideal: initialPrefs.width },
+          height: { ideal: initialPrefs.height },
+          frameRate: { ideal: initialPrefs.fps, max: initialPrefs.fps },
         },
         audio: true,
         selfBrowserSurface: "include",
         surfaceSwitching: "include",
       });
 
+      // Διαβάζουμε ξανά τα prefs σε περίπτωση που ο χρήστης τα άλλαξε μέσα στο picker παράθυρο
+      const chosenPrefs = getSavedStreamPrefs();
       const videoTrack = screenStream.getVideoTracks()[0];
-      if (videoTrack && "contentHint" in videoTrack) {
-        videoTrack.contentHint = "motion";
+      if (videoTrack) {
+        if ("contentHint" in videoTrack) videoTrack.contentHint = "motion";
+        if (videoTrack.applyConstraints) {
+          await videoTrack
+            .applyConstraints({
+              width: { ideal: chosenPrefs.width },
+              height: { ideal: chosenPrefs.height },
+              frameRate: { ideal: chosenPrefs.fps, max: chosenPrefs.fps },
+            })
+            .catch(() => {});
+        }
       }
 
       screenStreamRef.current = screenStream;
@@ -1025,20 +1062,22 @@ function App() {
       for (const remoteId of Object.keys(peersRef.current)) {
         const pc = peersRef.current[remoteId];
         screenStream.getTracks().forEach((track) => pc.addTrack(track, screenStream));
-        await boostVideoBitrate(pc);
+        await boostVideoBitrate(pc, chosenPrefs.fps);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         socket.emit("webrtc_signal", { to: remoteId, from: socket.id, signal: { sdp: pc.localDescription } });
       }
 
-      videoTrack.onended = () => {
-        setIsSharingScreen(false);
-        setLocalScreenPreview(null);
-        screenStreamRef.current = null;
-        if (activeVoiceKeyRef.current) {
-          socket.emit("screen_share_state", { voiceKey: activeVoiceKeyRef.current, isSharingScreen: false });
-        }
-      };
+      if (videoTrack) {
+        videoTrack.onended = () => {
+          setIsSharingScreen(false);
+          setLocalScreenPreview(null);
+          screenStreamRef.current = null;
+          if (activeVoiceKeyRef.current) {
+            socket.emit("screen_share_state", { voiceKey: activeVoiceKeyRef.current, isSharingScreen: false });
+          }
+        };
+      }
     } catch (err) {}
   };
 
@@ -1230,6 +1269,7 @@ function App() {
       setIsMuted(!audioTrack.enabled);
       if (!audioTrack.enabled && activeVoiceKeyRef.current) {
         socket.emit("speaking_state", { voiceKey: activeVoiceKeyRef.current, isSpeaking: false });
+        notifyDesktopTraySpeaking(false);
       }
     }
   };
@@ -1867,7 +1907,7 @@ function App() {
                   {isMuted ? "Unmute" : "Mute"}
                 </button>
                 <button type="button" onClick={toggleScreenShare} className="liquid-btn" style={{ flex: 1, padding: "6px", fontSize: "11px", borderRadius: "8px", backgroundColor: isSharingScreen ? "rgba(35, 165, 90, 0.8)" : theme.btnGlass, color: theme.text, cursor: "pointer" }}>
-                  {isSharingScreen ? t.stopShare : `${t.shareScreen} 1080p`}
+                  {isSharingScreen ? t.stopShare : t.shareScreen}
                 </button>
               </div>
               <div style={{ display: "flex", gap: "6px" }}>
@@ -1896,7 +1936,7 @@ function App() {
                     style={{ maxHeight: "250px", borderRadius: "14px", border: "2px solid #23a55a", backgroundColor: "#000" }}
                   />
                   <span style={{ position: "absolute", top: "8px", left: "8px", backgroundColor: "rgba(0,0,0,0.7)", color: "#4ade80", fontSize: "10px", fontWeight: "800", padding: "3px 8px", borderRadius: "6px" }}>
-                    YOUR SCREEN • 1080P 60FPS
+                    YOUR SCREEN • LIVE
                   </span>
                 </div>
               )}
@@ -2188,13 +2228,13 @@ function App() {
           )}
         </div>
 
-        {/* --- RIGHT FLOATING VERTICAL macOS-STYLE PILL DOCK (ALWAYS FLOATING, NEVER ATTACHED TO EDGE) --- */}
+        {/* --- RIGHT FLOATING VERTICAL macOS-STYLE PILL DOCK --- */}
         <div style={{ padding: "16px 18px 16px 8px", display: "flex", alignItems: "center" }}>
           <div
             className="liquid-modal"
             style={{
-              width: "194px",
-              minHeight: "260px",
+              width: "212px",
+              minHeight: "280px",
               maxHeight: "calc(100vh - 88px)",
               backgroundColor: "rgba(18, 20, 28, 0.65)",
               borderRadius: "36px",
@@ -2284,8 +2324,8 @@ function App() {
             ))}
 
             {activeHub && activeHub.voiceRooms.some((vr) => (voiceParticipants[`${activeHub.id}:voice:${vr.name}`] || []).length > 0) && (
-              <div style={{ marginTop: "14px", paddingTop: "10px", borderTop: "1px solid rgba(255,255,255,0.1)" }}>
-                <div style={{ fontSize: "9px", fontWeight: "800", color: "#4ade80", letterSpacing: "0.5px", marginBottom: "6px", paddingLeft: "4px" }}>
+              <div style={{ marginTop: "14px", paddingTop: "12px", borderTop: "1px solid rgba(255,255,255,0.1)", flexShrink: 0 }}>
+                <div style={{ fontSize: "10px", fontWeight: "800", color: "#4ade80", letterSpacing: "0.5px", marginBottom: "8px", paddingLeft: "4px", lineHeight: "1.3" }}>
                   ● {t.activeVoice}
                 </div>
                 {activeHub.voiceRooms.map((vr) => {
@@ -2293,16 +2333,16 @@ function App() {
                   const users = voiceParticipants[vKey] || [];
                   if (users.length === 0) return null;
                   return (
-                    <div key={vr.id} style={{ padding: "7px 9px", borderRadius: "16px", backgroundColor: "rgba(35, 165, 90, 0.14)", border: "1px solid rgba(35, 165, 90, 0.3)", marginBottom: "5px" }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "3px" }}>
-                        <span style={{ fontSize: "11px", fontWeight: "700" }}>🔊 {vr.name}</span>
+                    <div key={vr.id} style={{ padding: "10px 11px", borderRadius: "16px", backgroundColor: "rgba(35, 165, 90, 0.14)", border: "1px solid rgba(35, 165, 90, 0.3)", marginBottom: "8px", minHeight: "54px", height: "auto" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px", marginBottom: "5px" }}>
+                        <span style={{ fontSize: "12px", fontWeight: "700", lineHeight: "1.3", wordBreak: "break-word" }}>🔊 {vr.name}</span>
                         {activeVoiceKey !== vKey && (
-                          <button type="button" onClick={() => joinVoiceRoom(vr.name)} className="liquid-btn" style={{ padding: "2px 7px", borderRadius: "8px", backgroundColor: "#23a55a", color: "#fff", fontSize: "9px", fontWeight: "700", cursor: "pointer" }}>
+                          <button type="button" onClick={() => joinVoiceRoom(vr.name)} className="liquid-btn" style={{ padding: "3px 8px", borderRadius: "8px", backgroundColor: "#23a55a", color: "#fff", fontSize: "10px", fontWeight: "700", cursor: "pointer", flexShrink: 0 }}>
                             Join
                           </button>
                         )}
                       </div>
-                      <div style={{ fontSize: "10px", color: theme.muted }}>
+                      <div style={{ fontSize: "11px", color: theme.muted, lineHeight: "1.35", wordBreak: "break-word" }}>
                         {users.map((u) => u.username).join(", ")}
                       </div>
                     </div>
@@ -3010,64 +3050,3 @@ function App() {
 }
 
 export default App;
-      {/* --- CUSTOM DESKTOP SCREEN & WINDOW PICKER MODAL (.EXE) --- */}
-      {showScreenPickerModal && (
-        <div onClick={() => setShowScreenPickerModal(false)} style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0, 0, 0, 0.78)", backdropFilter: "blur(8px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 60 }}>
-          <div onClick={(e) => e.stopPropagation()} className="liquid-modal" style={{ backgroundColor: "rgba(22, 24, 32, 0.92)", color: "#f4f5f8", padding: "24px", borderRadius: "20px", width: "640px", maxWidth: "95vw", maxHeight: "85vh", display: "flex", flexDirection: "column" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
-              <h3 style={{ fontSize: "18px", fontWeight: "800" }}>🖥️ {t.selectScreenTitle}</h3>
-              <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                <button type="button" onClick={loadDesktopScreenSources} className="liquid-btn" style={{ padding: "5px 11px", borderRadius: "9px", backgroundColor: "rgba(255,255,255,0.09)", color: "#fff", fontSize: "12px", fontWeight: "600", cursor: "pointer" }}>
-                  {t.refreshSources}
-                </button>
-                <button type="button" onClick={() => setShowScreenPickerModal(false)} style={{ background: "none", border: "none", color: "#9ca3af", fontSize: "18px", cursor: "pointer" }}>✕</button>
-              </div>
-            </div>
-            <p style={{ fontSize: "12px", color: "#9ca3af", marginBottom: "16px" }}>{t.selectScreenSub}</p>
-
-            <div style={{ flex: 1, overflowY: "auto", display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(175px, 1fr))", gap: "12px", paddingBottom: "8px" }}>
-              {loadingSources ? (
-                <div style={{ gridColumn: "1 / -1", textAlign: "center", padding: "32px", color: "#9ca3af", fontSize: "13px" }}>
-                  Scanning screens & windows...
-                </div>
-              ) : screenSources.length === 0 ? (
-                <div style={{ gridColumn: "1 / -1", textAlign: "center", padding: "32px", color: "#9ca3af", fontSize: "13px" }}>
-                  No sources found. Click Refresh.
-                </div>
-              ) : (
-                screenSources.map((src) => (
-                  <div
-                    key={src.id}
-                    onClick={() => startDesktopSourceCapture(src.id)}
-                    className="liquid-btn"
-                    style={{
-                      padding: "8px",
-                      borderRadius: "14px",
-                      backgroundColor: "rgba(255,255,255,0.06)",
-                      cursor: "pointer",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "7px",
-                    }}
-                  >
-                    <img
-                      src={src.thumbnail}
-                      alt={src.name}
-                      style={{ width: "100%", height: "96px", objectFit: "cover", borderRadius: "9px", backgroundColor: "#000" }}
-                    />
-                    <div style={{ fontSize: "12px", fontWeight: "700", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                      {src.name}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-
-            <div style={{ display: "flex", justifyContent: "flex-end", paddingTop: "12px", borderTop: "1px solid rgba(255,255,255,0.1)" }}>
-              <button type="button" onClick={() => setShowScreenPickerModal(false)} className="liquid-btn" style={{ padding: "8px 16px", borderRadius: "10px", backgroundColor: "rgba(255,255,255,0.08)", color: "#d1d5db", cursor: "pointer" }}>
-                {t.cancel}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
