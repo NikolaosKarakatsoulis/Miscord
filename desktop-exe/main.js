@@ -9,6 +9,22 @@ const {
   nativeImage,
 } = require("electron");
 const path = require("path");
+const { app, BrowserWindow, Menu } = require("electron");
+
+Menu.setApplicationMenu(null);
+
+const win = new BrowserWindow({
+  width: 1280,
+  height: 800,
+  frame: false,          // αν θες εντελώς frameless όπως πριν
+  autoHideMenuBar: true,
+  webPreferences: {
+    contextIsolation: true,
+    nodeIntegration: false,
+  },
+});
+
+win.setMenuBarVisibility(false);
 
 const APP_URL = process.env.MISCORD_URL || "https://miscord-nine.vercel.app";
 const ICO_PATH = path.join(__dirname, "build", "icon.ico");

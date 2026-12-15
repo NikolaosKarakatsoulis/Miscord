@@ -22,16 +22,12 @@ export default function MiscordShell({
   onCreateHub,
   onOpenExplore,
   onOpenInvite,
+  onOpenCustomize,
   onOpenSettings,
   currentUser = { username: "User" },
   channelsSlot,
   chatSlot,
   membersSlot,
-  voiceState = null,
-  onToggleMute,
-  onToggleDeafen,
-  onToggleScreenShare,
-  onLeaveVoice,
   onSelectChannel,
   channels = [],
   windowControls = null
@@ -115,7 +111,6 @@ export default function MiscordShell({
           ) : null}
         </div>
 
-        {/* Εδώ είναι το top floating server dock που έλεγα */}
         <div className={`mc-top-dock-wrap ${activeUi.topDockPosition === "left" ? "left" : "center"}`}>
           <nav className="mc-server-dock no-drag" aria-label="Servers">
             <button
@@ -161,7 +156,14 @@ export default function MiscordShell({
           <span style={{ fontSize: 12, color: "#e2e8f0" }}>
             {currentUser?.username || "User"}
           </span>
-          <button type="button" className="ghost-btn" onClick={() => setCustomizeOpen((v) => !v)}>
+          <button
+            type="button"
+            className="ghost-btn"
+            onClick={() => {
+              onOpenCustomize?.();
+              setCustomizeOpen((v) => !v);
+            }}
+          >
             Customize
           </button>
           {onOpenSettings ? (
@@ -186,32 +188,6 @@ export default function MiscordShell({
           <aside className="mc-panel">{membersSlot}</aside>
         ) : null}
       </main>
-
-      {activeUi.showVoicePill && voiceState?.channelId ? (
-        <div className="mc-voice-pill">
-          <span>{voiceState.channelName || "Voice"}</span>
-          {onToggleMute ? (
-            <button type="button" className="ghost-btn" onClick={onToggleMute}>
-              {voiceState.muted ? "Unmute" : "Mute"}
-            </button>
-          ) : null}
-          {onToggleDeafen ? (
-            <button type="button" className="ghost-btn" onClick={onToggleDeafen}>
-              {voiceState.deafened ? "Undeafen" : "Deafen"}
-            </button>
-          ) : null}
-          {onToggleScreenShare ? (
-            <button type="button" className="ghost-btn" onClick={onToggleScreenShare}>
-              {voiceState.sharing ? "Stop Share" : "Share"}
-            </button>
-          ) : null}
-          {onLeaveVoice ? (
-            <button type="button" className="ghost-btn" onClick={onLeaveVoice}>
-              Leave
-            </button>
-          ) : null}
-        </div>
-      ) : null}
 
       <CustomizeDrawer
         open={customizeOpen}
