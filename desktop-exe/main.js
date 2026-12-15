@@ -7,8 +7,10 @@ const {
   Tray,
   Menu,
   nativeImage,
+  globalShortcut,
 } = require("electron");
 const path = require("path");
+const { exec } = require("child_process");
 const { autoUpdater } = require("electron-updater");
 
 const APP_URL = process.env.MISCORD_URL || "https://miscord-nine.vercel.app";
@@ -30,6 +32,29 @@ let isInVoiceCall = false;
 let isSpeakingInCall = false;
 let idleCallTrayImage = null;
 let activeSpeakingTrayImage = null;
+let lastDetectedGame = null;
+let gameDetectInterval = null;
+
+const KNOWN_GAMES_MAP = {
+  "FC26.exe": "EA SPORTS FC 26",
+  "FC25.exe": "EA SPORTS FC 25",
+  "GTA5.exe": "Grand Theft Auto V",
+  "GTA6.exe": "Grand Theft Auto VI",
+  "VALORANT-Win64-Shipping.exe": "VALORANT",
+  "cs2.exe": "Counter-Strike 2",
+  "FortniteClient-Win64-Shipping.exe": "Fortnite",
+  "League of Legends.exe": "League of Legends",
+  "Overwatch.exe": "Overwatch 2",
+  "r5apex.exe": "Apex Legends",
+  "RocketLeague.exe": "Rocket League",
+  "RobloxPlayerBeta.exe": "Roblox",
+  "Minecraft.exe": "Minecraft",
+  "OutlastTrials.exe": "The Outlast Trials",
+  "WWE2K26.exe": "WWE 2K26",
+  "Code.exe": "Visual Studio Code",
+  "obs64.exe": "OBS Studio",
+  "Spotify.exe": "Spotify",
+};
 
 function getWindowIconPath() {
   const ico = nativeImage.createFromPath(ICO_PATH);
@@ -117,6 +142,44 @@ function setupAutoUpdater() {
   }, 4000);
 }
 
+function startAutoGameDetection() {
+  if (gameDetectInterval) clearInterval(gameDetectInterval);
+  gameDetectInterval = setInterval(() => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (process.platform === "win32") {
+      exec("tasklist /FO CSV /NH", { windowsHide: true }, (err, stdout) => {
+        if (err || !stdout) return;
+        let foundGame = null;
+        for (const [exeName, displayName] of Object.entries(KNOWN_GAMES_MAP)) {
+          if (stdout.toLowerCase().includes(`"${exeName.toLowerCase()}"`)) {
+            foundGame = displayName;
+            break;
+          }
+        }
+        if (foundGame !== lastDetectedGame) {
+          lastDetectedGame = foundGame;
+          mainWindow.webContents.send("detected-game", foundGame);
+        }
+      });
+    }
+  }, 8000);
+}
+
+function registerGlobalHotkeys() {
+  try {
+    globalShortcut.register("CommandOrControl+Shift+M", () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("global-hotkey", { action: "toggle-mute" });
+      }
+    });
+    globalShortcut.register("CommandOrControl+Shift+V", () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("global-hotkey", { action: "toggle-ptt" });
+      }
+    });
+  } catch {}
+}
+
 function createTray() {
   if (tray) return;
 
@@ -130,6 +193,14 @@ function createTray() {
         if (!mainWindow) return;
         mainWindow.show();
         mainWindow.focus();
+      },
+    },
+    {
+      label: "Toggle Mute (Ctrl+Shift+M)",
+      click: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send("global-hotkey", { action: "toggle-mute" });
+        }
       },
     },
     {
@@ -334,6 +405,8 @@ app.whenReady().then(() => {
   createTray();
   createMainWindow();
   setupAutoUpdater();
+  registerGlobalHotkeys();
+  startAutoGameDetection();
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -343,6 +416,11 @@ app.whenReady().then(() => {
       mainWindow.focus();
     }
   });
+});
+
+app.on("will-quit", () => {
+  globalShortcut.unregisterAll();
+  if (gameDetectInterval) clearInterval(gameDetectInterval);
 });
 
 app.on("before-quit", () => {

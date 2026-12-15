@@ -17,15 +17,117 @@ const supabase = createClient(
 const JWT_SECRET = process.env.JWT_SECRET || "miscord_fallback_secret";
 
 app.get("/", (req, res) => {
-  res.send("Miscord Server v4 (Minimal Emojis, Soundboard, Replies, Media & Roles) is running!");
+  res.send("Miscord Server v5 (Full Suite: XP/Quests, WatchTogether, Whiteboard, Threads, AFK) is running!");
 });
 
 const AVATAR_COLORS = ["#5865f2", "#23a55a", "#8b5cf6", "#f59e0b", "#ec4899", "#06b6d4"];
-const serverCustomEmojis = {};
 
-function generateInviteCode() {
+// In-memory extended state (persists while server runs; syncs cleanly across all clients)
+const serverCustomEmojis = {};
+const serverSoundboardClips = {};
+const serverCategories = {}; // hubId -> [{ id, name, roomIds }]
+const serverLockedRooms = {}; // hubId -> { roomId: [roleId] }
+const serverAnnouncementRooms = {}; // hubId -> { roomId: true }
+const serverAfkConfig = {}; // hubId -> { roomId, timeoutMinutes }
+const serverCustomInvites = {}; // hubId -> [{ code, expiresAt, maxUses, uses }]
+const messageThreads = {}; // messageId -> [{ id, sender, avatar_color, avatar_url, content, timestamp }]
+const dmReadReceipts = {}; // roomKey -> { userId: { username, avatar_color, avatar_url, lastReadMessageId } }
+const voiceWatchTogether = {}; // voiceKey -> { videoId, isPlaying, host }
+const voiceWhiteboards = {}; // voiceKey -> { strokes: [], notes: "" }
+const liveUserActivities = {}; // userId -> { name, startedAt }
+const userProgression = {}; // userId -> { xp, level, messagesSent, voiceMinutes, streamMinutes, watchTogetherCount, unlockedBanners, equippedBanner, equippedFrame, lastXpAt }
+
+const RARE_BANNERS = [
+  {
+    id: "default",
+    name: "Classic Slate",
+    rarity: "Common",
+    css: "linear-gradient(135deg, #1e293b, #0f172a)",
+    reqText: "Unlocked by default",
+  },
+  {
+    id: "neon_grid",
+    name: "Neon Grid",
+    rarity: "Common",
+    css: "linear-gradient(135deg, #312e81, #4f46e5, #06b6d4)",
+    reqText: "Quest: Send your first message",
+  },
+  {
+    id: "night_owl",
+    name: "Midnight Eclipse",
+    rarity: "Rare",
+    css: "linear-gradient(135deg, #090d16, #1e1b4b, #6d28d9)",
+    reqText: "Quest: Send a message between 02:00 and 05:00",
+  },
+  {
+    id: "cinema_gold",
+    name: "Cinema Gold",
+    rarity: "Rare",
+    css: "linear-gradient(135deg, #78350f, #d97706, #fef08a)",
+    reqText: "Quest: Host 3 Watch Together videos",
+  },
+  {
+    id: "cyber_streamer",
+    name: "Cyber Streamer",
+    rarity: "Epic",
+    css: "linear-gradient(135deg, #064e3b, #10b981, #3b82f6)",
+    reqText: "Quest: Reach Level 5 or stream 15 mins",
+  },
+  {
+    id: "og_mythic",
+    name: "OG Mythic Prism",
+    rarity: "Mythic",
+    css: "linear-gradient(135deg, #881337, #e11d48, #f59e0b, #6366f1)",
+    reqText: "Quest: Reach Level 15 or 30+ days account age",
+  },
+];
+
+function getOrCreateProgression(userId, createdAt) {
+  if (!userProgression[userId]) {
+    userProgression[userId] = {
+      xp: 0,
+      level: 1,
+      messagesSent: 0,
+      voiceMinutes: 0,
+      streamMinutes: 0,
+      watchTogetherCount: 0,
+      unlockedBanners: ["default"],
+      equippedBanner: "default",
+      equippedFrame: "none",
+      lastXpAt: 0,
+    };
+  }
+  const p = userProgression[userId];
+  if (createdAt) {
+    const ageDays = (Date.now() - new Date(createdAt).getTime()) / (1000 * 60 * 60 * 24);
+    if (ageDays >= 30 && !p.unlockedBanners.includes("og_mythic")) {
+      p.unlockedBanners.push("og_mythic");
+    }
+  }
+  return p;
+}
+
+function evaluateQuestsAndLevel(userId, createdAt) {
+  const p = getOrCreateProgression(userId, createdAt);
+  p.level = Math.max(1, Math.floor(Math.sqrt(p.xp / 60)) + 1);
+
+  const unlock = (id) => {
+    if (!p.unlockedBanners.includes(id)) p.unlockedBanners.push(id);
+  };
+
+  if (p.messagesSent >= 1) unlock("neon_grid");
+  const hour = new Date().getHours();
+  if (p.messagesSent >= 1 && hour >= 2 && hour < 5) unlock("night_owl");
+  if (p.watchTogetherCount >= 3) unlock("cinema_gold");
+  if (p.level >= 5 || p.streamMinutes >= 15) unlock("cyber_streamer");
+  if (p.level >= 15) unlock("og_mythic");
+
+  return p;
+}
+
+function generateInviteCode(prefix = "MSCRD-") {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  let code = "MSCRD-";
+  let code = prefix;
   for (let i = 0; i < 5; i++) code += chars[Math.floor(Math.random() * chars.length)];
   return code;
 }
@@ -117,11 +219,7 @@ const voiceParticipants = {};
 function buildVoiceRoomsSummary() {
   const summary = {};
   for (const [vKey, participants] of Object.entries(voiceParticipants)) {
-    summary[vKey] = Array.isArray(participants)
-      ? participants
-      : participants instanceof Map
-      ? Array.from(participants.values())
-      : Object.values(participants || {});
+    summary[vKey] = Array.isArray(participants) ? participants : [];
   }
   return summary;
 }
@@ -129,6 +227,41 @@ function buildVoiceRoomsSummary() {
 function broadcastVoiceRoomsState() {
   io.emit("voice_rooms_state", buildVoiceRoomsSummary());
 }
+
+// Auto-AFK & Voice XP loop (runs every 30s)
+setInterval(() => {
+  const now = Date.now();
+  for (const [vKey, list] of Object.entries(voiceParticipants)) {
+    const [hubId] = vKey.split(":");
+    const afkCfg = serverAfkConfig[hubId];
+    for (const p of list) {
+      if (p.userId) {
+        const prog = getOrCreateProgression(p.userId);
+        prog.xp += 5;
+        prog.voiceMinutes += 0.5;
+        if (p.isSharingScreen) prog.streamMinutes += 0.5;
+        evaluateQuestsAndLevel(p.userId);
+      }
+
+      if (afkCfg && afkCfg.roomId && !p.isAfk) {
+        const timeoutMs = (afkCfg.timeoutMinutes || 20) * 60 * 1000;
+        const lastActive = p.lastSpokeAt || p.joinedAt || now;
+        if (now - lastActive >= timeoutMs) {
+          p.isAfk = true;
+          const targetSocket = io.sockets.sockets.get(p.socketId);
+          if (targetSocket) {
+            targetSocket.emit("auto_moved_afk", {
+              hubId,
+              afkRoomId: afkCfg.roomId,
+            });
+          }
+          io.to(vKey).emit("voice_participants", voiceParticipants[vKey]);
+          broadcastVoiceRoomsState();
+        }
+      }
+    }
+  }
+}, 30000);
 
 async function sendUserWorkspace(socket, userId) {
   try {
@@ -148,11 +281,17 @@ async function sendUserWorkspace(socket, userId) {
         owner_id: h.owner_id,
         privacy: h.privacy || "private",
         invite_code: h.invite_code || "",
+        customInvites: serverCustomInvites[h.id] || [],
         icon_url: h.icon_url || "",
         banner_url: h.banner_url || "",
         description: h.description || "",
         accent_color: h.accent_color || "#5865f2",
         customEmojis: serverCustomEmojis[h.id] || [],
+        soundboardClips: serverSoundboardClips[h.id] || [],
+        categories: serverCategories[h.id] || [],
+        lockedRooms: serverLockedRooms[h.id] || {},
+        announcementRooms: serverAnnouncementRooms[h.id] || {},
+        afkConfig: serverAfkConfig[h.id] || null,
         memberIds: (allMemberships || []).filter((m) => m.hub_id === h.id).map((m) => m.user_id),
         roles: (rolesData || []).filter((r) => r.hub_id === h.id),
         textRooms: (roomsData || []).filter((r) => r.hub_id === h.id && r.type === "text"),
@@ -199,6 +338,7 @@ async function sendUserWorkspace(socket, userId) {
       pendingRequests,
       friendIds,
       incomingFriendRequests,
+      rareBanners: RARE_BANNERS,
     });
   } catch (err) {
     console.error("sendUserWorkspace error:", err.message);
@@ -228,7 +368,15 @@ async function broadcastMembers() {
     (userRoles || []).filter((ur) => ur.user_id === u.id).forEach((ur) => {
       rolesMap[ur.hub_id] = ur.role_id;
     });
-    return { ...u, isOnline: effectiveStatus !== "offline", effectiveStatus, rolesMap };
+    const progression = evaluateQuestsAndLevel(u.id, u.created_at);
+    return {
+      ...u,
+      isOnline: effectiveStatus !== "offline",
+      effectiveStatus,
+      rolesMap,
+      activity: liveUserActivities[u.id] || null,
+      progression,
+    };
   });
   io.emit("members_update", membersList);
 }
@@ -237,9 +385,32 @@ io.on("connection", async (socket) => {
   socket.on("authenticate_socket", async (user) => {
     if (!user) return;
     onlineUsers[socket.id] = user;
+    evaluateQuestsAndLevel(user.id, user.created_at);
     await sendUserWorkspace(socket, user.id);
     socket.emit("voice_state_update", voiceParticipants);
     socket.emit("voice_rooms_state", buildVoiceRoomsSummary());
+    await broadcastMembers();
+  });
+
+  socket.on("update_live_activity", async ({ userId, activity }) => {
+    if (!userId) return;
+    if (activity && activity.name) {
+      liveUserActivities[userId] = activity;
+    } else {
+      delete liveUserActivities[userId];
+    }
+    await broadcastMembers();
+  });
+
+  socket.on("equip_profile_cosmetic", async ({ userId, bannerId, frameId }) => {
+    if (!userId) return;
+    const p = getOrCreateProgression(userId);
+    if (bannerId && p.unlockedBanners.includes(bannerId)) {
+      p.equippedBanner = bannerId;
+    }
+    if (frameId !== undefined) {
+      p.equippedFrame = frameId;
+    }
     await broadcastMembers();
   });
 
@@ -326,6 +497,32 @@ io.on("connection", async (socket) => {
     await syncAllConnectedWorkspaces();
   });
 
+  socket.on("update_hub_extended", async ({ hubId, categories, lockedRooms, announcementRooms, afkConfig }) => {
+    if (!hubId) return;
+    if (categories !== undefined) serverCategories[hubId] = categories;
+    if (lockedRooms !== undefined) serverLockedRooms[hubId] = lockedRooms;
+    if (announcementRooms !== undefined) serverAnnouncementRooms[hubId] = announcementRooms;
+    if (afkConfig !== undefined) serverAfkConfig[hubId] = afkConfig;
+    await syncAllConnectedWorkspaces();
+  });
+
+  socket.on("add_server_sound", async ({ hubId, name, audioDataUrl }) => {
+    if (!hubId || !name || !audioDataUrl) return;
+    if (!serverSoundboardClips[hubId]) serverSoundboardClips[hubId] = [];
+    serverSoundboardClips[hubId].push({
+      id: `custom_sfx_${Date.now()}`,
+      label: name.trim().slice(0, 24),
+      audioDataUrl,
+    });
+    await syncAllConnectedWorkspaces();
+  });
+
+  socket.on("delete_server_sound", async ({ hubId, soundId }) => {
+    if (!hubId || !serverSoundboardClips[hubId]) return;
+    serverSoundboardClips[hubId] = serverSoundboardClips[hubId].filter((s) => s.id !== soundId);
+    await syncAllConnectedWorkspaces();
+  });
+
   socket.on("add_server_emoji", async ({ hubId, name, url }) => {
     if (!hubId || !name || !url) return;
     const clean = name.trim().toLowerCase().replace(/[^a-z0-9_]/g, "");
@@ -344,6 +541,20 @@ io.on("connection", async (socket) => {
     await syncAllConnectedWorkspaces();
   });
 
+  socket.on("create_custom_invite", async ({ hubId, expiresInMinutes, maxUses }) => {
+    if (!hubId) return;
+    if (!serverCustomInvites[hubId]) serverCustomInvites[hubId] = [];
+    const code = generateInviteCode("VIP-");
+    const expiresAt = expiresInMinutes ? Date.now() + expiresInMinutes * 60 * 1000 : null;
+    serverCustomInvites[hubId].push({
+      code,
+      expiresAt,
+      maxUses: maxUses || null,
+      uses: 0,
+    });
+    await syncAllConnectedWorkspaces();
+  });
+
   socket.on("regenerate_invite", async ({ hubId }) => {
     const invite_code = generateInviteCode();
     await supabase.from("hubs").update({ invite_code }).eq("id", hubId);
@@ -357,6 +568,25 @@ io.on("connection", async (socket) => {
 
   socket.on("join_by_invite", async ({ inviteCode, userId }) => {
     const cleanCode = inviteCode.trim().toUpperCase();
+
+    // Check timed/limited custom invites first
+    for (const [hubId, list] of Object.entries(serverCustomInvites)) {
+      const found = list.find((inv) => inv.code === cleanCode);
+      if (found) {
+        if (found.expiresAt && Date.now() > found.expiresAt) {
+          return socket.emit("toast_notification", { type: "error", text: "This invite link has expired." });
+        }
+        if (found.maxUses && found.uses >= found.maxUses) {
+          return socket.emit("toast_notification", { type: "error", text: "This invite link reached max uses." });
+        }
+        found.uses += 1;
+        await supabase.from("hub_members").upsert([{ hub_id: hubId, user_id: userId }]);
+        socket.emit("toast_notification", { type: "success", text: "Joined server via VIP invite!" });
+        await syncAllConnectedWorkspaces();
+        return;
+      }
+    }
+
     const { data: hub } = await supabase.from("hubs").select("id, name").eq("invite_code", cleanCode).single();
     if (!hub) {
       return socket.emit("toast_notification", { type: "error", text: "Invalid invite code." });
@@ -421,16 +651,35 @@ io.on("connection", async (socket) => {
     await broadcastMembers();
   });
 
-  socket.on("create_room", async ({ hubId, type, roomName, topic }) => {
+  socket.on("create_room", async ({ hubId, type, roomName, topic, isAnnouncement, isAfk, afkTimeoutMinutes, allowedRoleId }) => {
     const cleanName = roomName.trim().toLowerCase().replace(/\s+/g, "-");
     if (!cleanName) return;
 
-    const { error } = await supabase
+    const { data: insertedRoom, error } = await supabase
       .from("rooms")
-      .insert([{ hub_id: hubId, name: cleanName, type, topic: topic || "", bitrate: 384 }]);
+      .insert([{ hub_id: hubId, name: cleanName, type, topic: topic || "", bitrate: 384 }])
+      .select("*")
+      .single();
 
     if (error) {
       return socket.emit("toast_notification", { type: "error", text: `Channel Error: ${error.message}` });
+    }
+
+    if (insertedRoom) {
+      if (isAnnouncement) {
+        if (!serverAnnouncementRooms[hubId]) serverAnnouncementRooms[hubId] = {};
+        serverAnnouncementRooms[hubId][insertedRoom.id] = true;
+      }
+      if (allowedRoleId) {
+        if (!serverLockedRooms[hubId]) serverLockedRooms[hubId] = {};
+        serverLockedRooms[hubId][insertedRoom.id] = [allowedRoleId];
+      }
+      if (type === "voice" && isAfk) {
+        serverAfkConfig[hubId] = {
+          roomId: insertedRoom.id,
+          timeoutMinutes: Number(afkTimeoutMinutes) || 20,
+        };
+      }
     }
 
     await syncAllConnectedWorkspaces();
@@ -451,6 +700,7 @@ io.on("connection", async (socket) => {
     }
     if (roomId) {
       await supabase.from("rooms").delete().eq("id", roomId);
+      if (serverAfkConfig[hubId]?.roomId === roomId) delete serverAfkConfig[hubId];
     } else if (hubId && roomName) {
       await supabase.from("rooms").delete().eq("hub_id", hubId).eq("name", roomName).eq("type", type || "text");
     }
@@ -475,13 +725,29 @@ io.on("connection", async (socket) => {
       content: m.content,
       reply_to: m.reply_to,
       reactions: m.reactions || {},
+      threads: messageThreads[m.id] || [],
       timestamp: new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
     }));
     socket.emit("room_history", formatted);
+    if (dmReadReceipts[roomKey]) {
+      socket.emit("dm_read_receipts", { roomKey, receipts: dmReadReceipts[roomKey] });
+    }
+  });
+
+  socket.on("mark_dm_read", ({ roomKey, user, lastReadMessageId }) => {
+    if (!roomKey || !user?.id || !lastReadMessageId) return;
+    if (!dmReadReceipts[roomKey]) dmReadReceipts[roomKey] = {};
+    dmReadReceipts[roomKey][user.id] = {
+      username: user.username,
+      avatar_color: user.avatar_color,
+      avatar_url: user.avatar_url || "",
+      lastReadMessageId,
+    };
+    io.to(roomKey).emit("dm_read_receipts", { roomKey, receipts: dmReadReceipts[roomKey] });
   });
 
   socket.on("send_message", async (data) => {
-    const { roomKey, sender, avatar_color, avatar_url, content, reply_to, attachment } = data;
+    const { roomKey, sender, senderId, avatar_color, avatar_url, content, reply_to, attachment, expiresInSeconds } = data;
     if (!roomKey || (!content && !attachment)) return;
     socket.join(roomKey);
 
@@ -507,6 +773,19 @@ io.on("connection", async (socket) => {
       return socket.emit("toast_notification", { type: "error", text: `Message Error: ${error.message}` });
     }
 
+    // Grant XP + Quest evaluation
+    if (senderId) {
+      const p = getOrCreateProgression(senderId);
+      p.messagesSent += 1;
+      const now = Date.now();
+      if (now - p.lastXpAt >= 12000) {
+        p.xp += 15;
+        p.lastXpAt = now;
+      }
+      evaluateQuestsAndLevel(senderId);
+      await broadcastMembers();
+    }
+
     if (inserted) {
       const payload = {
         id: inserted.id,
@@ -517,10 +796,37 @@ io.on("connection", async (socket) => {
         content: inserted.content,
         reply_to: inserted.reply_to,
         reactions: inserted.reactions || {},
+        threads: [],
+        expiresAt: expiresInSeconds ? Date.now() + expiresInSeconds * 1000 : null,
         timestamp: new Date(inserted.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       };
       io.emit("receive_message", payload);
+
+      // Disappearing message auto-delete timer
+      if (expiresInSeconds && Number(expiresInSeconds) > 0) {
+        setTimeout(async () => {
+          await supabase.from("messages").delete().eq("id", inserted.id);
+          io.to(roomKey).emit("message_deleted", { messageId: inserted.id });
+        }, Number(expiresInSeconds) * 1000);
+      }
     }
+  });
+
+  socket.on("send_thread_reply", ({ roomKey, parentMessageId, sender, avatar_color, avatar_url, content }) => {
+    if (!parentMessageId || !content?.trim()) return;
+    if (!messageThreads[parentMessageId]) messageThreads[parentMessageId] = [];
+    messageThreads[parentMessageId].push({
+      id: `thr-${Date.now()}`,
+      sender,
+      avatar_color,
+      avatar_url: avatar_url || "",
+      content: content.trim(),
+      timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+    });
+    io.to(roomKey).emit("thread_updated", {
+      parentMessageId,
+      threads: messageThreads[parentMessageId],
+    });
   });
 
   socket.on("edit_message", async ({ messageId, roomKey, content }) => {
@@ -578,35 +884,91 @@ io.on("connection", async (socket) => {
     }
   });
 
-  socket.on("join_voice", ({ voiceKey, username, avatar_color, avatar_url }) => {
+  socket.on("join_voice", ({ voiceKey, userId, username, avatar_color, avatar_url }) => {
     socket.join(voiceKey);
     if (!voiceParticipants[voiceKey]) voiceParticipants[voiceKey] = [];
     voiceParticipants[voiceKey] = voiceParticipants[voiceKey].filter((u) => u.socketId !== socket.id);
+    const now = Date.now();
     voiceParticipants[voiceKey].push({
       socketId: socket.id,
+      userId: userId || null,
       username,
       avatar_color,
       avatar_url: avatar_url || "",
       isSpeaking: false,
       isSharingScreen: false,
+      isAfk: false,
+      joinedAt: now,
+      lastSpokeAt: now,
     });
     socket.to(voiceKey).emit("user_joined_voice", { socketId: socket.id, username });
     io.to(voiceKey).emit("voice_participants", voiceParticipants[voiceKey]);
+    if (voiceWatchTogether[voiceKey]) {
+      socket.emit("watch_together_sync", { voiceKey, state: voiceWatchTogether[voiceKey] });
+    }
+    if (voiceWhiteboards[voiceKey]) {
+      socket.emit("whiteboard_sync", { voiceKey, board: voiceWhiteboards[voiceKey] });
+    }
     io.emit("voice_state_update", voiceParticipants);
     broadcastVoiceRoomsState();
   });
 
-  socket.on("play_soundboard", ({ voiceKey, soundId, username }) => {
+  socket.on("watch_together_update", async ({ voiceKey, userId, state }) => {
+    if (!voiceKey) return;
+    if (state && state.videoId) {
+      voiceWatchTogether[voiceKey] = state;
+      if (userId) {
+        const p = getOrCreateProgression(userId);
+        p.watchTogetherCount += 1;
+        evaluateQuestsAndLevel(userId);
+        await broadcastMembers();
+      }
+    } else {
+      delete voiceWatchTogether[voiceKey];
+    }
+    io.to(voiceKey).emit("watch_together_sync", { voiceKey, state: voiceWatchTogether[voiceKey] || null });
+  });
+
+  socket.on("whiteboard_stroke", ({ voiceKey, stroke }) => {
+    if (!voiceKey || !stroke) return;
+    if (!voiceWhiteboards[voiceKey]) voiceWhiteboards[voiceKey] = { strokes: [], notes: "" };
+    voiceWhiteboards[voiceKey].strokes.push(stroke);
+    if (voiceWhiteboards[voiceKey].strokes.length > 600) {
+      voiceWhiteboards[voiceKey].strokes.shift();
+    }
+    socket.to(voiceKey).emit("whiteboard_stroke_received", { voiceKey, stroke });
+  });
+
+  socket.on("whiteboard_notes", ({ voiceKey, notes }) => {
+    if (!voiceKey) return;
+    if (!voiceWhiteboards[voiceKey]) voiceWhiteboards[voiceKey] = { strokes: [], notes: "" };
+    voiceWhiteboards[voiceKey].notes = String(notes || "");
+    socket.to(voiceKey).emit("whiteboard_notes_received", { voiceKey, notes: voiceWhiteboards[voiceKey].notes });
+  });
+
+  socket.on("whiteboard_clear", ({ voiceKey }) => {
+    if (!voiceKey) return;
+    voiceWhiteboards[voiceKey] = { strokes: [], notes: voiceWhiteboards[voiceKey]?.notes || "" };
+    io.to(voiceKey).emit("whiteboard_sync", { voiceKey, board: voiceWhiteboards[voiceKey] });
+  });
+
+  socket.on("play_soundboard", ({ voiceKey, soundId, audioDataUrl, username }) => {
     if (!voiceKey || !soundId) return;
-    io.to(voiceKey).emit("soundboard_triggered", { soundId, username });
+    io.to(voiceKey).emit("soundboard_triggered", { soundId, audioDataUrl, username });
   });
 
   socket.on("speaking_state", ({ voiceKey, isSpeaking }) => {
     if (voiceParticipants[voiceKey]) {
       const user = voiceParticipants[voiceKey].find((u) => u.socketId === socket.id);
-      if (user && user.isSpeaking !== isSpeaking) {
-        user.isSpeaking = isSpeaking;
-        io.emit("voice_state_update", voiceParticipants);
+      if (user) {
+        if (isSpeaking) {
+          user.lastSpokeAt = Date.now();
+          user.isAfk = false;
+        }
+        if (user.isSpeaking !== isSpeaking) {
+          user.isSpeaking = isSpeaking;
+          io.emit("voice_state_update", voiceParticipants);
+        }
       }
     }
   });
@@ -652,6 +1014,8 @@ io.on("connection", async (socket) => {
   });
 
   socket.on("disconnect", async () => {
+    const leavingUser = onlineUsers[socket.id];
+    if (leavingUser?.id) delete liveUserActivities[leavingUser.id];
     delete onlineUsers[socket.id];
     for (const voiceKey in voiceParticipants) {
       const before = voiceParticipants[voiceKey].length;
@@ -669,5 +1033,5 @@ io.on("connection", async (socket) => {
 
 const PORT = process.env.PORT || 3001;
 server.listen(PORT, () => {
-  console.log(`Miscord Server v4 running on port ${PORT}`);
+  console.log(`Miscord Server v5 running on port ${PORT}`);
 });
