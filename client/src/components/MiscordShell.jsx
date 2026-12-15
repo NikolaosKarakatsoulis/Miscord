@@ -268,10 +268,12 @@ export default function MiscordShell({
               </nav>
 
               {/* Right Channel List */}
+              {/* Right Channel List */}
               <div
                 className="mc-panel mc-mobile-channel-pane"
                 onClick={(e) => {
-                  if (e.target.closest("button")) {
+                  const btn = e.target.closest("button");
+                  if (btn && btn.dataset.navToChat === "true") {
                     setMobileTab("chat");
                   }
                 }}
