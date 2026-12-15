@@ -617,6 +617,7 @@ function AppContent() {
   // Voice, Remote Video/Screen Streams, User Volume Boost, Soundboard, Screen Share & Camera
   const [activeVoiceKey, setActiveVoiceKey] = useState(null);
   const [voiceParticipants, setVoiceParticipants] = useState([]);
+  const [voiceRoomsMap, setVoiceRoomsMap] = useState({});
   const [remoteVideoStreams, setRemoteVideoStreams] = useState({}); // { [socketId]: MediaStream }
   const [userVolumes, setUserVolumes] = useState({});
   const [showSoundboard, setShowSoundboard] = useState(false);
@@ -816,26 +817,33 @@ function AppContent() {
 
   const syncOutboundMediaTracksToPeers = async () => {
     const activeMediaStream = screenStreamRef.current || cameraStreamRef.current;
-    const entries = Object.entries(peersRef.current);
+    const newVideoTrack = activeMediaStream?.getVideoTracks()[0] || null;
+    const newAudioTrack = activeMediaStream?.getAudioTracks()[0] || null;
 
-    for (const [targetSocketId, pc] of entries) {
-      const prevSenders = videoSendersRef.current[targetSocketId] || [];
-      prevSenders.forEach((sender) => {
-        try {
-          pc.removeTrack(sender);
-        } catch {}
+    for (const [targetSocketId, pc] of Object.entries(peersRef.current)) {
+      const senders = pc.getSenders();
+      const videoSender = senders.find(
+        (s) => s.track?.kind === "video" || (!s.track && senders.indexOf(s) > 0)
+      );
+
+      if (videoSender) {
+        await videoSender.replaceTrack(newVideoTrack).catch(() => {});
+      } else if (newVideoTrack && activeMediaStream) {
+        pc.addTrack(newVideoTrack, activeMediaStream);
+      }
+
+      // Ήχος ταινίας από Screen Share
+      const prevAudioSenders = videoSendersRef.current[targetSocketId] || [];
+      prevAudioSenders.forEach((s) => {
+        try { pc.removeTrack(s); } catch {}
       });
       videoSendersRef.current[targetSocketId] = [];
 
-      if (activeMediaStream) {
-        const added = [];
-        activeMediaStream.getTracks().forEach((track) => {
-          try {
-            const sender = pc.addTrack(track, activeMediaStream);
-            added.push(sender);
-          } catch {}
-        });
-        videoSendersRef.current[targetSocketId] = added;
+      if (newAudioTrack && activeMediaStream) {
+        try {
+          const aSender = pc.addTrack(newAudioTrack, activeMediaStream);
+          videoSendersRef.current[targetSocketId] = [aSender];
+        } catch {}
       }
 
       await renegotiatePeer(targetSocketId, pc);
@@ -920,10 +928,17 @@ function AppContent() {
         return merged;
       });
     };
+    const onVoiceRoomsState = (summary) => {
+      setVoiceRoomsMap(summary || {});
+    };
 
     const createPeer = (targetSocketId, initiator) => {
       if (peersRef.current[targetSocketId]) return peersRef.current[targetSocketId];
       const pc = new RTCPeerConnection(ICE_CONFIG);
+      // Εξασφαλίζει ότι iPhone / Safari & Chrome δέχονται πάντα εισερχόμενο Screen Share / Camera
+      try {
+        pc.addTransceiver("video", { direction: "sendrecv" });
+      } catch {}
       peersRef.current[targetSocketId] = pc;
 
       if (localStreamRef.current) {
@@ -1056,8 +1071,10 @@ function AppContent() {
     socket.on("voice_offer", onVoiceOffer);
     socket.on("voice_answer", onVoiceAnswer);
     socket.on("voice_ice", onVoiceIce);
+    socket.on("voice_rooms_state", onVoiceRoomsState);
 
     return () => {
+      socket.off("voice_rooms_state", onVoiceRoomsState);
       socket.off("workspace_sync", onWorkspaceSync);
       socket.off("toast_notification", onToast);
       socket.off("members_update", onMembers);
@@ -1674,6 +1691,7 @@ function AppContent() {
               <div key={room.id} style={{ display: "flex", alignItems: "center", gap: 4 }}>
                 <button
                   type="button"
+                  data-nav-to-chat="true"
                   className="miscord-btn"
                   onClick={() => handleSelectRoom(room.name)}
                   style={{
@@ -1876,6 +1894,20 @@ function AppContent() {
                     )}
                   </div>
                 )}
+
+                {!isJoined && (voiceRoomsMap[vKey] || []).length > 0 && (
+                  <div style={{ paddingLeft: 14, display: "flex", flexDirection: "column", gap: 4 }}>
+                    {(voiceRoomsMap[vKey] || []).map((p, idx) => (
+                      <div
+                        key={p.socketId || idx}
+                        style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "#cbd5e1" }}
+                      >
+                        <AvatarBadge user={p} size={18} />
+                        <span>{p.username}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -1903,6 +1935,7 @@ function AppContent() {
             key={m.id}
             type="button"
             className="miscord-btn"
+            data-nav-to-chat="true"
             onClick={() => openDirectMessage(m)}
             style={{ display: "flex", alignItems: "center", gap: 8, textAlign: "left" }}
           >

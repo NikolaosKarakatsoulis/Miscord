@@ -114,6 +114,22 @@ const io = new Server(server, {
 const onlineUsers = {};
 const voiceParticipants = {};
 
+function buildVoiceRoomsSummary() {
+  const summary = {};
+  for (const [vKey, participants] of Object.entries(voiceParticipants)) {
+    summary[vKey] = Array.isArray(participants)
+      ? participants
+      : participants instanceof Map
+      ? Array.from(participants.values())
+      : Object.values(participants || {});
+  }
+  return summary;
+}
+
+function broadcastVoiceRoomsState() {
+  io.emit("voice_rooms_state", buildVoiceRoomsSummary());
+}
+
 async function sendUserWorkspace(socket, userId) {
   try {
     const { data: memberships } = await supabase.from("hub_members").select("hub_id").eq("user_id", userId);
@@ -223,6 +239,7 @@ io.on("connection", async (socket) => {
     onlineUsers[socket.id] = user;
     await sendUserWorkspace(socket, user.id);
     socket.emit("voice_state_update", voiceParticipants);
+    socket.emit("voice_rooms_state", buildVoiceRoomsSummary());
     await broadcastMembers();
   });
 
@@ -562,6 +579,7 @@ io.on("connection", async (socket) => {
       }
       socket.emit("profile_updated", updatedUser);
       io.emit("voice_state_update", voiceParticipants);
+      broadcastVoiceRoomsState();
       await broadcastMembers();
     }
   });
@@ -582,6 +600,7 @@ io.on("connection", async (socket) => {
     socket.to(voiceKey).emit("user_joined_voice", { socketId: socket.id, username });
     io.to(voiceKey).emit("voice_participants", voiceParticipants[voiceKey]);
     io.emit("voice_state_update", voiceParticipants);
+    broadcastVoiceRoomsState();
   });
 
   socket.on("play_soundboard", ({ voiceKey, soundId, username }) => {
@@ -618,6 +637,7 @@ io.on("connection", async (socket) => {
     }
     socket.to(voiceKey).emit("user_left_voice", socket.id);
     io.emit("voice_state_update", voiceParticipants);
+    broadcastVoiceRoomsState();
   });
 
   socket.on("voice_offer", ({ to, offer }) => {
@@ -647,6 +667,7 @@ io.on("connection", async (socket) => {
       }
     }
     io.emit("voice_state_update", voiceParticipants);
+    broadcastVoiceRoomsState();
     await broadcastMembers();
   });
 });
