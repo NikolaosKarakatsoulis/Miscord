@@ -30,6 +30,7 @@ function fileToDataUrl(file) {
 export default function MiscordShell({
   hubs = [],
   activeHub = null,
+  unreadRoomKeys = [],
   onSelectHub,
   onCreateHub,
   onOpenExplore,
@@ -135,6 +136,8 @@ export default function MiscordShell({
     });
   };
 
+  const hasUnreadDms = unreadRoomKeys.some((k) => String(k).startsWith("dm:"));
+
   const workspaceClass =
     activeUi.layoutMode === "focus"
       ? "mc-workspace mode-focus"
@@ -172,12 +175,14 @@ export default function MiscordShell({
                   <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
                 </svg>
                 <span>DMs</span>
+                {hasUnreadDms && <span className="mc-unread-dot" />}
               </button>
             </nav>
 
             <nav className="mc-server-dock" aria-label="Servers">
               {hubs.map((hub) => {
                 const isActive = hub.id === activeHubId;
+                const hasUnread = unreadRoomKeys.some((k) => String(k).startsWith(`${hub.id}:`));
                 return (
                   <button
                     key={hub.id}
@@ -191,6 +196,7 @@ export default function MiscordShell({
                     ) : (
                       getInitials(hub.name)
                     )}
+                    {hasUnread && !isActive && <span className="mc-unread-dot" />}
                   </button>
                 );
               })}

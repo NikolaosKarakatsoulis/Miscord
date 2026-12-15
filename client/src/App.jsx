@@ -2,10 +2,24 @@ import React, { useState, useEffect, useRef } from "react";
 import io from "socket.io-client";
 import { AppErrorBoundary } from "./components/AppRoot";
 import MiscordShell from "./components/MiscordShell";
+import {
+  MINIMAL_EMOJIS,
+  MinimalEmojiGlyph,
+  renderTextWithMinimalEmojis,
+} from "./components/MinimalEmojis";
 import "./styles/miscord-custom.css";
 
 const SERVER_URL = import.meta.env.VITE_SERVER_URL || "http://localhost:3001";
 const socket = io.connect(SERVER_URL);
+
+const SOUNDBOARD_CLIPS = [
+  { id: "airhorn", label: "Airhorn" },
+  { id: "rimshot", label: "Rimshot" },
+  { id: "bruh", label: "Bruh" },
+  { id: "bell", label: "Ding" },
+  { id: "laser", label: "Laser" },
+  { id: "applause", label: "Cheer" },
+];
 
 const TRANSLATIONS = {
   en: {
@@ -33,7 +47,7 @@ const TRANSLATIONS = {
     modePtt: "Push-to-Talk",
     pttKeyLabel: "Push-to-Talk Shortcut Key",
     pttPressKey: "Press any key...",
-    micTest: "Mic Input Level & Sensitivity",
+    micTest: "Live Mic Input Level & Sensitivity",
     streamQuality: "Screen Share Resolution & FPS",
     desktopNotifs: "Windows PC Desktop Notifications",
     mentionOnlyMuted: "Notify on @mention even when server is muted",
@@ -89,7 +103,7 @@ const TRANSLATIONS = {
     modePtt: "Push-to-Talk (Με πλήκτρο)",
     pttKeyLabel: "Πλήκτρο Push-to-Talk",
     pttPressKey: "Πάτα ένα πλήκτρο...",
-    micTest: "Ένταση Μικροφώνου & Ευαισθησία",
+    micTest: "Ζωντανή Ένταση Μικροφώνου & Ευαισθησία",
     streamQuality: "Ανάλυση & FPS για Screen Share",
     desktopNotifs: "Ειδοποιήσεις στα Windows (PC Notifications)",
     mentionOnlyMuted: "Ειδοποίηση σε @tag ακόμα κι αν ο server είναι mute",
@@ -170,6 +184,24 @@ function fileToDataUrl(file) {
   });
 }
 
+function parseMessageContentAndAttachment(rawContent = "") {
+  const str = String(rawContent || "");
+  const marker = "__MC_ATTACH__";
+  const idx = str.indexOf(marker);
+  if (idx === -1) return { text: str, attachment: null };
+  const text = str.slice(0, idx).trim();
+  const jsonPart = str.slice(idx + marker.length);
+  const attachment = safeJsonParse(jsonPart, null);
+  return { text, attachment };
+}
+
+function extractYouTubeId(text = "") {
+  const match = String(text).match(
+    /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/
+  );
+  return match ? match[1] : null;
+}
+
 function playCallTone(type = "join", enabled = true) {
   if (!enabled) return;
   try {
@@ -200,6 +232,95 @@ function playCallTone(type = "join", enabled = true) {
   } catch {}
 }
 
+function playSoundboardSynth(soundId) {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    if (soundId === "airhorn") {
+      [440, 554, 659].forEach((freq) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(freq, now);
+        osc.frequency.linearRampToValueAtTime(freq * 1.03, now + 0.45);
+        gain.gain.setValueAtTime(0.08, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.52);
+      });
+    } else if (soundId === "rimshot") {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(180, now);
+      osc.frequency.exponentialRampToValueAtTime(90, now + 0.12);
+      osc.frequency.setValueAtTime(320, now + 0.16);
+      osc.frequency.exponentialRampToValueAtTime(120, now + 0.34);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.4);
+    } else if (soundId === "bruh") {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(150, now);
+      osc.frequency.exponentialRampToValueAtTime(62, now + 0.45);
+      gain.gain.setValueAtTime(0.13, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.5);
+    } else if (soundId === "bell") {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(1046.5, now);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.58);
+    } else if (soundId === "laser") {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "square";
+      osc.frequency.setValueAtTime(1200, now);
+      osc.frequency.exponentialRampToValueAtTime(140, now + 0.25);
+      gain.gain.setValueAtTime(0.09, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.27);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.29);
+    } else {
+      [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, now + idx * 0.06);
+        gain.gain.setValueAtTime(0.08, now + idx * 0.06);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.06 + 0.35);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + idx * 0.06);
+        osc.stop(now + idx * 0.06 + 0.37);
+      });
+    }
+
+    setTimeout(() => ctx.close().catch(() => {}), 750);
+  } catch {}
+}
+
 function triggerDesktopNotification(title, body, icon) {
   try {
     if (!("Notification" in window)) return;
@@ -219,31 +340,33 @@ function triggerDesktopNotification(title, body, icon) {
   } catch {}
 }
 
-function createRedDotTrayIconDataUrl() {
+// Discord-style Tray Icon: steady subtle ring when in call, bright glowing ring when speaking
+function createDiscordTrayIconDataUrl(isSpeaking = false) {
   try {
     const canvas = document.createElement("canvas");
     canvas.width = 16;
     canvas.height = 16;
     const ctx = canvas.getContext("2d");
     if (!ctx) return null;
-    ctx.fillStyle = "#5865f2";
+
+    // Outer ring (subtle green/teal when in call, bright glowing green when speaking)
     ctx.beginPath();
-    ctx.roundRect(1, 1, 14, 14, 4);
+    ctx.arc(8, 8, 7.2, 0, Math.PI * 2);
+    ctx.fillStyle = isSpeaking ? "#22c55e" : "#15803d";
     ctx.fill();
 
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 9px sans-serif";
+    // Inner dark badge
+    ctx.beginPath();
+    ctx.arc(8, 8, isSpeaking ? 5.1 : 5.6, 0, Math.PI * 2);
+    ctx.fillStyle = isSpeaking ? "#1e1b4b" : "#111214";
+    ctx.fill();
+
+    // Crisp "M" glyph
+    ctx.fillStyle = isSpeaking ? "#ffffff" : "#cbd5e1";
+    ctx.font = "bold 8px sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("M", 7, 8.5);
-
-    ctx.fillStyle = "#ef4444";
-    ctx.beginPath();
-    ctx.arc(12.5, 12.5, 3.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = "#111214";
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    ctx.fillText("M", 8, 8.4);
 
     return canvas.toDataURL("image/png");
   } catch {
@@ -319,14 +442,22 @@ function AppContent() {
   const [activeHubId, setActiveHubId] = useState("");
   const [activeRoomName, setActiveRoomName] = useState(null);
   const [activeDmUser, setActiveDmUser] = useState(null);
+  const [unreadRoomKeys, setUnreadRoomKeys] = useState([]);
 
   const [mutedHubIds, setMutedHubIds] = useState(() => safeJsonParse(localStorage.getItem("mc_muted_hubs"), []));
   const [desktopNotifsEnabled, setDesktopNotifsEnabled] = useState(
     () => localStorage.getItem("mc_desktop_notifs") !== "false"
   );
 
+  // Chat, Attachments, Replies, Reactions, Typing & Lightbox
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState([]);
+  const [pendingAttachment, setPendingAttachment] = useState(null);
+  const [replyingTo, setReplyingTo] = useState(null);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [reactingMsgId, setReactingMsgId] = useState(null);
+  const [lightboxImage, setLightboxImage] = useState(null);
+  const [typingUsers, setTypingUsers] = useState({});
   const [editingMessageId, setEditingMessageId] = useState(null);
   const [editingMessageText, setEditingMessageText] = useState("");
   const [mentionQuery, setMentionQuery] = useState(null);
@@ -337,12 +468,17 @@ function AppContent() {
   const [pollQuestion, setPollQuestion] = useState("");
   const [pollOptionsText, setPollOptionsText] = useState("Yes, No");
 
+  // Server Modal + Roles + Custom Server Emojis
   const [showServerModal, setShowServerModal] = useState(false);
   const [editServerName, setEditServerName] = useState("");
   const [editServerPrivacy, setEditServerPrivacy] = useState("private");
   const [editServerIcon, setEditServerIcon] = useState("");
   const [editServerDescription, setEditServerDescription] = useState("");
   const [editServerColor, setEditServerColor] = useState("#5865f2");
+  const [newEmojiName, setNewEmojiName] = useState("");
+  const [newEmojiUrl, setNewEmojiUrl] = useState("");
+  const [newRoleName, setNewRoleName] = useState("");
+  const [newRoleColor, setNewRoleColor] = useState("#38bdf8");
 
   const [showCreateHubModal, setShowCreateHubModal] = useState(false);
   const [newHubName, setNewHubName] = useState("");
@@ -358,7 +494,7 @@ function AppContent() {
   const [createRoomModal, setCreateRoomModal] = useState({ open: false, type: "text" });
   const [newRoomName, setNewRoomName] = useState("");
 
-  // Settings Modal + Tabs + Audio/Video Devices + Push-to-Talk + Stream Quality
+  // Settings Modal + Live Mic Monitor + Audio/Video Devices
   const [showUserSettings, setShowUserSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState("profile");
   const [editUsername, setEditUsername] = useState("");
@@ -390,9 +526,11 @@ function AppContent() {
 
   const [inspectedMember, setInspectedMember] = useState(null);
 
-  // Voice, Screen Share & Camera State
+  // Voice, User Volume Boost, Soundboard, Screen Share & Camera
   const [activeVoiceKey, setActiveVoiceKey] = useState(null);
   const [voiceParticipants, setVoiceParticipants] = useState([]);
+  const [userVolumes, setUserVolumes] = useState({});
+  const [showSoundboard, setShowSoundboard] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [isDeafened, setIsDeafened] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -401,12 +539,16 @@ function AppContent() {
   const [stageMinimized, setStageMinimized] = useState(false);
 
   const localStreamRef = useRef(null);
+  const settingsMicStreamRef = useRef(null);
   const screenStreamRef = useRef(null);
   const cameraStreamRef = useRef(null);
   const screenPreviewRef = useRef(null);
   const cameraPreviewRef = useRef(null);
   const peersRef = useRef({});
+  const audioGainNodesRef = useRef({});
   const activeVoiceKeyRef = useRef(null);
+  const currentRoomKeyRef = useRef(null);
+  const typingTimeoutRef = useRef(null);
   const pttPressedRef = useRef(false);
   const vadTimerRef = useRef(null);
   const vadAudioCtxRef = useRef(null);
@@ -418,6 +560,7 @@ function AppContent() {
   const activeHub = activeHubId ? myHubs.find((h) => h.id === activeHubId) || null : null;
   const isOwnerOfActiveHub = Boolean(activeHub && currentUser && activeHub.owner_id === currentUser.id);
   const isActiveHubMuted = Boolean(activeHub && mutedHubIds.includes(activeHub.id));
+  const customEmojis = activeHub?.customEmojis || [];
 
   const getDmKey = (id1, id2) => `dm:${[id1, id2].sort().join("_")}`;
   const currentRoomKey =
@@ -426,6 +569,13 @@ function AppContent() {
       : activeHub && activeRoomName
       ? `${activeHub.id}:${activeRoomName}`
       : null;
+
+  useEffect(() => {
+    currentRoomKeyRef.current = currentRoomKey;
+    if (currentRoomKey) {
+      setUnreadRoomKeys((prev) => prev.filter((k) => k !== currentRoomKey));
+    }
+  }, [currentRoomKey]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -446,6 +596,63 @@ function AppContent() {
     });
     return () => offUpdater?.();
   }, [activeLang]);
+
+  // Live Mic Level Monitor when Settings -> Voice & Video is open (even if not in a voice call!)
+  useEffect(() => {
+    let timer = null;
+    let ctx = null;
+    let cancelled = false;
+
+    const startSettingsMicTest = async () => {
+      if (!showUserSettings || settingsTab !== "voice") return;
+      if (activeVoiceKeyRef.current && localStreamRef.current) return;
+
+      try {
+        const audioConstraints = selectedMicId ? { deviceId: { exact: selectedMicId } } : true;
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints, video: false });
+        if (cancelled) {
+          stream.getTracks().forEach((tr) => tr.stop());
+          return;
+        }
+        settingsMicStreamRef.current = stream;
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        ctx = new AudioCtx();
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        source.connect(analyser);
+        const dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+        timer = setInterval(() => {
+          analyser.getByteFrequencyData(dataArray);
+          let sum = 0;
+          for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
+          const avg = Math.round(sum / dataArray.length);
+          const pct = Math.min(100, Math.round((avg / 75) * 100));
+          setMicLevel(pct);
+          const threshold = Number(localStorage.getItem("mc_vad_threshold") || 18);
+          setIsSpeaking(avg > threshold);
+        }, 70);
+      } catch {}
+    };
+
+    startSettingsMicTest();
+
+    return () => {
+      cancelled = true;
+      if (timer) clearInterval(timer);
+      if (ctx) ctx.close().catch(() => {});
+      if (settingsMicStreamRef.current) {
+        settingsMicStreamRef.current.getTracks().forEach((tr) => tr.stop());
+        settingsMicStreamRef.current = null;
+      }
+      if (!activeVoiceKeyRef.current) {
+        setMicLevel(0);
+        setIsSpeaking(false);
+      }
+    };
+  }, [showUserSettings, settingsTab, selectedMicId]);
 
   // Push-to-Talk Key Listener + Key Binding Capture
   useEffect(() => {
@@ -527,7 +734,12 @@ function AppContent() {
     const onMembers = (list) => setMembers(list || []);
     const onHistory = (history) => setMessages(history || []);
     const onMessage = (data) => {
-      setMessages((prev) => [...prev, data]);
+      const activeKey = currentRoomKeyRef.current;
+      if (data?.roomKey && data.roomKey === activeKey) {
+        setMessages((prev) => (prev.some((m) => m.id === data.id) ? prev : [...prev, data]));
+      } else if (data?.roomKey) {
+        setUnreadRoomKeys((prev) => (prev.includes(data.roomKey) ? prev : [...prev, data.roomKey]));
+      }
 
       if (data?.sender && data.sender !== currentUser.username) {
         const content = String(data.content || "");
@@ -549,7 +761,8 @@ function AppContent() {
             const title = isMentioned
               ? `🔔 ${data.sender} mentioned you in Miscord`
               : `💬 ${data.sender}`;
-            triggerDesktopNotification(title, content.slice(0, 140), data.avatar_url);
+            const { text } = parseMessageContentAndAttachment(content);
+            triggerDesktopNotification(title, (text || "Sent an attachment").slice(0, 140), data.avatar_url);
           }
         }
       }
@@ -559,6 +772,21 @@ function AppContent() {
     };
     const onMessageEdited = ({ messageId, content }) => {
       setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, content, edited: true } : m)));
+    };
+    const onReactionUpdated = ({ messageId, reactions }) => {
+      setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, reactions } : m)));
+    };
+    const onUserTyping = ({ roomKey, username, isTyping }) => {
+      if (!username || username === currentUser.username) return;
+      setTypingUsers((prev) => {
+        const roomMap = { ...(prev[roomKey] || {}) };
+        if (isTyping) roomMap[username] = Date.now();
+        else delete roomMap[username];
+        return { ...prev, [roomKey]: roomMap };
+      });
+    };
+    const onSoundboard = ({ soundId }) => {
+      playSoundboardSynth(soundId);
     };
     const onProfileUpdated = (updatedUser) => {
       setCurrentUser((prev) => {
@@ -657,6 +885,9 @@ function AppContent() {
     socket.on("receive_message", onMessage);
     socket.on("message_deleted", onMessageDeleted);
     socket.on("message_edited", onMessageEdited);
+    socket.on("reaction_updated", onReactionUpdated);
+    socket.on("user_typing", onUserTyping);
+    socket.on("soundboard_triggered", onSoundboard);
     socket.on("profile_updated", onProfileUpdated);
     socket.on("voice_participants", onVoiceParticipants);
     socket.on("voice_offer", onVoiceOffer);
@@ -671,6 +902,9 @@ function AppContent() {
       socket.off("receive_message", onMessage);
       socket.off("message_deleted", onMessageDeleted);
       socket.off("message_edited", onMessageEdited);
+      socket.off("reaction_updated", onReactionUpdated);
+      socket.off("user_typing", onUserTyping);
+      socket.off("soundboard_triggered", onSoundboard);
       socket.off("profile_updated", onProfileUpdated);
       socket.off("voice_participants", onVoiceParticipants);
       socket.off("voice_offer", onVoiceOffer);
@@ -785,6 +1019,7 @@ function AppContent() {
 
   const handleSelectHub = (hubId) => {
     setActiveDmUser(null);
+    setReplyingTo(null);
     setActiveHubId(hubId || "");
     if (!hubId) {
       setActiveRoomName(null);
@@ -801,6 +1036,7 @@ function AppContent() {
   const handleSelectRoom = (roomName) => {
     if (!activeHub) return;
     setActiveDmUser(null);
+    setReplyingTo(null);
     setActiveRoomName(roomName);
     setMessages([]);
     socket.emit("join_room", `${activeHub.id}:${roomName}`);
@@ -808,6 +1044,7 @@ function AppContent() {
 
   const openDirectMessage = (member) => {
     setInspectedMember(null);
+    setReplyingTo(null);
     setActiveDmUser(member);
     setMessages([]);
     socket.emit("join_room", getDmKey(currentUser.id, member.id));
@@ -821,6 +1058,14 @@ function AppContent() {
     } else {
       setMentionQuery(null);
     }
+
+    if (currentRoomKey) {
+      socket.emit("typing", { roomKey: currentRoomKey, username: currentUser.username, isTyping: true });
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+      typingTimeoutRef.current = setTimeout(() => {
+        socket.emit("typing", { roomKey: currentRoomKey, username: currentUser.username, isTyping: false });
+      }, 2200);
+    }
   };
 
   const insertMention = (username) => {
@@ -832,17 +1077,80 @@ function AppContent() {
     setMentionQuery(null);
   };
 
+  const handleAttachFile = async (file) => {
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) {
+      showToast(activeLang === "el" ? "Μέγιστο μέγεθος αρχείου 8MB." : "Max file size is 8MB.");
+      return;
+    }
+    const dataUrl = await fileToDataUrl(file);
+    setPendingAttachment({
+      name: file.name,
+      type: file.type,
+      isImage: file.type.startsWith("image/"),
+      dataUrl,
+    });
+  };
+
   const handleSendMessage = () => {
-    if (!message.trim() || !currentRoomKey) return;
+    if ((!message.trim() && !pendingAttachment) || !currentRoomKey) return;
+
+    let finalContent = message.trim();
+    if (finalContent === "/clear") {
+      setMessages([]);
+      setMessage("");
+      return;
+    }
+    if (finalContent === "/shrug") finalContent = "¯\\_(ツ)_/¯";
+    if (finalContent === "/tableflip") finalContent = "(╯°□°)╯︵ ┻━┻";
+    if (finalContent.startsWith("/poll ")) {
+      const q = finalContent.slice(6).trim();
+      if (q) finalContent = `POLL: ${q} | Options: Yes, No`;
+    }
+
     socket.emit("send_message", {
       roomKey: currentRoomKey,
       sender: currentUser.username,
       avatar_color: currentUser.avatar_color,
       avatar_url: currentUser.avatar_url,
-      content: message.slice(0, 4000),
+      content: finalContent.slice(0, 4000),
+      reply_to: replyingTo
+        ? { id: replyingTo.id, sender: replyingTo.sender, content: parseMessageContentAndAttachment(replyingTo.content).text.slice(0, 80) }
+        : null,
+      attachment: pendingAttachment,
     });
+
+    socket.emit("typing", { roomKey: currentRoomKey, username: currentUser.username, isTyping: false });
     setMessage("");
+    setPendingAttachment(null);
+    setReplyingTo(null);
     setMentionQuery(null);
+    setShowEmojiPicker(false);
+  };
+
+  const handleToggleReaction = (msgId, emojiCode) => {
+    if (!currentRoomKey) return;
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (m.id !== msgId) return m;
+        const reactions = { ...(m.reactions || {}) };
+        const users = reactions[emojiCode] || [];
+        if (users.includes(currentUser.username)) {
+          reactions[emojiCode] = users.filter((u) => u !== currentUser.username);
+          if (reactions[emojiCode].length === 0) delete reactions[emojiCode];
+        } else {
+          reactions[emojiCode] = [...users, currentUser.username];
+        }
+        return { ...m, reactions };
+      })
+    );
+    socket.emit("toggle_reaction", {
+      messageId: msgId,
+      roomKey: currentRoomKey,
+      emoji: emojiCode,
+      username: currentUser.username,
+    });
+    setReactingMsgId(null);
   };
 
   const handleDeleteMessage = (msgId) => {
@@ -891,12 +1199,16 @@ function AppContent() {
       analyser.fftSize = 256;
       source.connect(analyser);
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
-      const redDotIcon = createRedDotTrayIconDataUrl();
 
+      const idleRingIcon = createDiscordTrayIconDataUrl(false);
+      const speakingGlowIcon = createDiscordTrayIconDataUrl(true);
+
+      // Immediately show Discord-style steady ring in System Tray upon joining call
       window.miscordDesktop?.setVoiceSpeaking?.({
         inCall: true,
         speaking: false,
-        iconDataUrl: redDotIcon,
+        idleIconDataUrl: idleRingIcon,
+        speakingIconDataUrl: speakingGlowIcon,
       });
 
       let lastSpeakingState = false;
@@ -905,7 +1217,7 @@ function AppContent() {
         let sum = 0;
         for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
         const avg = Math.round(sum / dataArray.length);
-        setMicLevel(Math.min(100, Math.round((avg / 90) * 100)));
+        setMicLevel(Math.min(100, Math.round((avg / 75) * 100)));
 
         const mode = localStorage.getItem("mc_voice_mode") || "vad";
         const threshold = Number(localStorage.getItem("mc_vad_threshold") || 18);
@@ -922,10 +1234,11 @@ function AppContent() {
           window.miscordDesktop?.setVoiceSpeaking?.({
             inCall: true,
             speaking: nowSpeaking,
-            iconDataUrl: redDotIcon,
+            idleIconDataUrl: idleRingIcon,
+            speakingIconDataUrl: speakingGlowIcon,
           });
         }
-      }, 110);
+      }, 90);
     } catch {}
   };
 
@@ -951,6 +1264,7 @@ function AppContent() {
     activeVoiceKeyRef.current = null;
     setActiveVoiceKey(null);
     setVoiceParticipants([]);
+    setShowSoundboard(false);
   };
 
   const joinVoiceRoom = async (roomName) => {
@@ -983,6 +1297,14 @@ function AppContent() {
       });
     } catch {
       showToast(activeLang === "el" ? "Δεν βρέθηκε μικρόφωνο." : "Could not access microphone.");
+    }
+  };
+
+  const setParticipantVolume = (socketId, pct) => {
+    setUserVolumes((prev) => ({ ...prev, [socketId]: pct }));
+    const audioEl = document.getElementById(`audio-${socketId}`);
+    if (audioEl) {
+      audioEl.volume = Math.min(1, pct / 100);
     }
   };
 
@@ -1124,6 +1446,17 @@ function AppContent() {
       ? visibleMembers.filter((m) => m.username.toLowerCase().includes(mentionQuery)).slice(0, 6)
       : [];
 
+  const activeRoomTypingNames = currentRoomKey
+    ? Object.keys(typingUsers[currentRoomKey] || {})
+    : [];
+
+  const getMemberRole = (member) => {
+    if (!activeHub || !member?.rolesMap) return null;
+    const roleId = member.rolesMap[activeHub.id];
+    if (!roleId) return null;
+    return (activeHub.roles || []).find((r) => r.id === roleId) || null;
+  };
+
   const sendWindowAction = (action) => {
     if (window.miscordDesktop?.windowControl) {
       window.miscordDesktop.windowControl(action);
@@ -1159,34 +1492,45 @@ function AppContent() {
               </button>
             )}
           </div>
-          {(activeHub.textRooms || []).map((room) => (
-            <div key={room.id} style={{ display: "flex", alignItems: "center", gap: 4 }}>
-              <button
-                type="button"
-                className="miscord-btn"
-                onClick={() => handleSelectRoom(room.name)}
-                style={{
-                  flex: 1,
-                  textAlign: "left",
-                  background:
-                    !activeDmUser && activeRoomName === room.name ? "rgba(88, 101, 242, 0.35)" : "transparent",
-                }}
-              >
-                # {room.name}
-              </button>
-              {isOwnerOfActiveHub && (activeHub.textRooms || []).length > 1 && (
+          {(activeHub.textRooms || []).map((room) => {
+            const rKey = `${activeHub.id}:${room.name}`;
+            const isUnread = unreadRoomKeys.includes(rKey);
+            return (
+              <div key={room.id} style={{ display: "flex", alignItems: "center", gap: 4 }}>
                 <button
                   type="button"
-                  className="miscord-btn danger"
-                  title={t.deleteChannel}
-                  style={{ padding: "5px 7px", fontSize: 10 }}
-                  onClick={() => handleDeleteChannel("text", room)}
+                  className="miscord-btn"
+                  onClick={() => handleSelectRoom(room.name)}
+                  style={{
+                    flex: 1,
+                    textAlign: "left",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    fontWeight: isUnread ? 800 : 600,
+                    background:
+                      !activeDmUser && activeRoomName === room.name ? "rgba(88, 101, 242, 0.35)" : "transparent",
+                  }}
                 >
-                  ✕
+                  <span># {room.name}</span>
+                  {isUnread && (
+                    <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#ef4444" }} />
+                  )}
                 </button>
-              )}
-            </div>
-          ))}
+                {isOwnerOfActiveHub && (activeHub.textRooms || []).length > 1 && (
+                  <button
+                    type="button"
+                    className="miscord-btn danger"
+                    title={t.deleteChannel}
+                    style={{ padding: "5px 7px", fontSize: 10 }}
+                    onClick={() => handleDeleteChannel("text", room)}
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+            );
+          })}
 
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 4px 0" }}>
             <span style={{ fontSize: 10, fontWeight: 700, color: theme.muted }}>{t.voiceChannels}</span>
@@ -1276,14 +1620,30 @@ function AppContent() {
                           : "Connected"}
                       </span>
                     </div>
+
                     {voiceParticipants
                       .filter((p) => p.socketId !== socket.id)
-                      .map((p, idx) => (
-                        <div key={p.socketId || idx} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                          <AvatarBadge user={p} size={22} />
-                          <span style={{ fontSize: 11.5 }}>{p.username}</span>
-                        </div>
-                      ))}
+                      .map((p, idx) => {
+                        const vol = userVolumes[p.socketId] ?? 100;
+                        return (
+                          <div key={p.socketId || idx} style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                              <AvatarBadge user={p} size={22} />
+                              <span style={{ fontSize: 11.5, flex: 1 }}>{p.username}</span>
+                              <span style={{ fontSize: 10, color: theme.muted }}>{vol}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min="0"
+                              max="100"
+                              value={vol}
+                              onChange={(e) => setParticipantVolume(p.socketId, Number(e.target.value))}
+                              style={{ width: "100%", height: 4 }}
+                            />
+                          </div>
+                        );
+                      })}
+
                     <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
                       <button type="button" className="miscord-btn" onClick={toggleMute}>
                         {isMuted ? "Unmute" : "Mute"}
@@ -1305,10 +1665,40 @@ function AppContent() {
                       >
                         {isSharingScreen ? "Stop Share" : "Share"}
                       </button>
+                      <button
+                        type="button"
+                        className={`miscord-btn ${showSoundboard ? "primary" : ""}`}
+                        onClick={() => setShowSoundboard((v) => !v)}
+                      >
+                        SFX
+                      </button>
                       <button type="button" className="miscord-btn danger" onClick={leaveVoiceRoom}>
                         Leave
                       </button>
                     </div>
+
+                    {showSoundboard && (
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4, paddingTop: 4 }}>
+                        {SOUNDBOARD_CLIPS.map((clip) => (
+                          <button
+                            key={clip.id}
+                            type="button"
+                            className="miscord-btn"
+                            style={{ fontSize: 10.5, padding: "4px 6px" }}
+                            onClick={() => {
+                              playSoundboardSynth(clip.id);
+                              socket.emit("play_soundboard", {
+                                voiceKey: vKey,
+                                soundId: clip.id,
+                                username: currentUser.username,
+                              });
+                            }}
+                          >
+                            {clip.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1330,23 +1720,36 @@ function AppContent() {
           + Add
         </button>
       </div>
-      {myFriendsList.map((m) => (
-        <button
-          key={m.id}
-          type="button"
-          className="miscord-btn"
-          onClick={() => openDirectMessage(m)}
-          style={{ display: "flex", alignItems: "center", gap: 8, textAlign: "left" }}
-        >
-          <AvatarBadge user={m} size={22} status={m.effectiveStatus} />
-          <span>{m.username}</span>
-        </button>
-      ))}
+      {myFriendsList.map((m) => {
+        const dmKey = getDmKey(currentUser.id, m.id);
+        const isUnread = unreadRoomKeys.includes(dmKey);
+        return (
+          <button
+            key={m.id}
+            type="button"
+            className="miscord-btn"
+            onClick={() => openDirectMessage(m)}
+            style={{ display: "flex", alignItems: "center", gap: 8, textAlign: "left" }}
+          >
+            <AvatarBadge user={m} size={22} status={m.effectiveStatus} />
+            <span style={{ flex: 1, fontWeight: isUnread ? 800 : 600 }}>{m.username}</span>
+            {isUnread && <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#ef4444" }} />}
+          </button>
+        );
+      })}
     </div>
   );
 
   const chatNode = (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0, position: "relative" }}>
+    <div
+      style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0, position: "relative" }}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={async (e) => {
+        e.preventDefault();
+        const file = e.dataTransfer?.files?.[0];
+        if (file) await handleAttachFile(file);
+      }}
+    >
       <div
         style={{
           height: 44,
@@ -1472,11 +1875,14 @@ function AppContent() {
           {pinnedMessages.length === 0 ? (
             <div style={{ fontSize: 12, color: theme.muted }}>No pinned messages yet.</div>
           ) : (
-            pinnedMessages.map((pm) => (
-              <div key={pm.id} style={{ fontSize: 12, padding: "4px 0", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
-                <strong>{pm.sender}:</strong> {pm.content}
-              </div>
-            ))
+            pinnedMessages.map((pm) => {
+              const { text } = parseMessageContentAndAttachment(pm.content);
+              return (
+                <div key={pm.id} style={{ fontSize: 12, padding: "4px 0", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
+                  <strong>{pm.sender}:</strong> {renderTextWithMinimalEmojis(text, customEmojis)}
+                </div>
+              );
+            })
           )}
         </div>
       )}
@@ -1493,53 +1899,98 @@ function AppContent() {
       >
         {messages.map((msg) => {
           const isMine = msg.sender === currentUser.username;
+          const { text, attachment } = parseMessageContentAndAttachment(msg.content);
+          const ytId = extractYouTubeId(text);
+          const reactionsObj = msg.reactions || {};
+
           return (
-            <div key={msg.id} style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+            <div key={msg.id} className="mc-msg-row">
               <AvatarBadge
                 user={{ username: msg.sender, avatar_color: msg.avatar_color, avatar_url: msg.avatar_url }}
                 size={currentUser?.compact_mode ? 24 : 30}
               />
-              <div style={{ flex: 1 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                {msg.reply_to && (
+                  <div className="mc-reply-quote">
+                    <span>↳ <strong>@{msg.reply_to.sender}:</strong> {msg.reply_to.content || "Attachment"}</span>
+                  </div>
+                )}
+
+                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                   <span style={{ fontSize: 12.5, fontWeight: 700 }}>{msg.sender}</span>
                   <span style={{ fontSize: 10.5, color: theme.muted }}>{msg.timestamp}</span>
                   {msg.edited && <span style={{ fontSize: 10, color: theme.muted }}>(edited)</span>}
-                  <button
-                    type="button"
-                    className="miscord-btn"
-                    style={{ padding: "1px 6px", fontSize: 10 }}
-                    onClick={() =>
-                      setPinnedIds((prev) =>
-                        prev.includes(msg.id) ? prev.filter((x) => x !== msg.id) : [...prev, msg.id]
-                      )
-                    }
-                  >
-                    {pinnedIds.includes(msg.id) ? "Unpin" : "Pin"}
-                  </button>
-                  {isMine && (
-                    <>
-                      <button
-                        type="button"
-                        className="miscord-btn"
-                        style={{ padding: "1px 6px", fontSize: 10 }}
-                        onClick={() => {
-                          setEditingMessageId(msg.id);
-                          setEditingMessageText(msg.content);
-                        }}
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        className="miscord-btn danger"
-                        style={{ padding: "1px 6px", fontSize: 10 }}
-                        onClick={() => handleDeleteMessage(msg.id)}
-                      >
-                        Del
-                      </button>
-                    </>
-                  )}
+
+                  <div className="mc-msg-actions">
+                    <button
+                      type="button"
+                      className="miscord-btn"
+                      style={{ padding: "1px 6px", fontSize: 10 }}
+                      onClick={() => setReplyingTo(msg)}
+                    >
+                      Reply
+                    </button>
+                    <button
+                      type="button"
+                      className="miscord-btn"
+                      style={{ padding: "1px 6px", fontSize: 10 }}
+                      onClick={() => setReactingMsgId(reactingMsgId === msg.id ? null : msg.id)}
+                    >
+                      + React
+                    </button>
+                    <button
+                      type="button"
+                      className="miscord-btn"
+                      style={{ padding: "1px 6px", fontSize: 10 }}
+                      onClick={() =>
+                        setPinnedIds((prev) =>
+                          prev.includes(msg.id) ? prev.filter((x) => x !== msg.id) : [...prev, msg.id]
+                        )
+                      }
+                    >
+                      {pinnedIds.includes(msg.id) ? "Unpin" : "Pin"}
+                    </button>
+                    {isMine && (
+                      <>
+                        <button
+                          type="button"
+                          className="miscord-btn"
+                          style={{ padding: "1px 6px", fontSize: 10 }}
+                          onClick={() => {
+                            setEditingMessageId(msg.id);
+                            setEditingMessageText(text);
+                          }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="miscord-btn danger"
+                          style={{ padding: "1px 6px", fontSize: 10 }}
+                          onClick={() => handleDeleteMessage(msg.id)}
+                        >
+                          Del
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
+
+                {reactingMsgId === msg.id && (
+                  <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
+                    {MINIMAL_EMOJIS.slice(0, 8).map((em) => (
+                      <button
+                        key={em.code}
+                        type="button"
+                        className="mc-emoji-btn"
+                        style={{ width: 28, height: 28 }}
+                        onClick={() => handleToggleReaction(msg.id, em.code)}
+                      >
+                        {em.render(15)}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 {editingMessageId === msg.id ? (
                   <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
@@ -1565,7 +2016,75 @@ function AppContent() {
                     </button>
                   </div>
                 ) : (
-                  <div style={{ fontSize: 13, marginTop: 2 }}>{msg.content}</div>
+                  text && (
+                    <div style={{ fontSize: 13, marginTop: 2, wordBreak: "break-word" }}>
+                      {renderTextWithMinimalEmojis(text, customEmojis)}
+                    </div>
+                  )
+                )}
+
+                {ytId && (
+                  <div style={{ marginTop: 6, maxWidth: 360, borderRadius: 10, overflow: "hidden", border: "1px solid rgba(255,255,255,0.12)" }}>
+                    <iframe
+                      width="100%"
+                      height="200"
+                      src={`https://www.youtube.com/embed/${ytId}`}
+                      title="YouTube video"
+                      frameBorder="0"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                    />
+                  </div>
+                )}
+
+                {attachment && (
+                  <div style={{ marginTop: 6 }}>
+                    {attachment.isImage ? (
+                      <img
+                        src={attachment.dataUrl}
+                        alt={attachment.name}
+                        onClick={() => setLightboxImage(attachment.dataUrl)}
+                        style={{
+                          maxWidth: 320,
+                          maxHeight: 220,
+                          borderRadius: 10,
+                          border: "1px solid rgba(255,255,255,0.14)",
+                          cursor: "zoom-in",
+                          display: "block",
+                        }}
+                      />
+                    ) : (
+                      <a
+                        href={attachment.dataUrl}
+                        download={attachment.name}
+                        className="miscord-btn"
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, textDecoration: "none" }}
+                      >
+                        📎 {attachment.name}
+                      </a>
+                    )}
+                  </div>
+                )}
+
+                {Object.keys(reactionsObj).length > 0 && (
+                  <div className="mc-reactions-row">
+                    {Object.entries(reactionsObj).map(([code, users]) => {
+                      if (!Array.isArray(users) || users.length === 0) return null;
+                      const iReacted = users.includes(currentUser.username);
+                      return (
+                        <button
+                          key={code}
+                          type="button"
+                          className={`mc-reaction-pill ${iReacted ? "active" : ""}`}
+                          onClick={() => handleToggleReaction(msg.id, code)}
+                          title={users.join(", ")}
+                        >
+                          <MinimalEmojiGlyph code={code} customEmojis={customEmojis} size={14} />
+                          <span>{users.length}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             </div>
@@ -1575,12 +2094,71 @@ function AppContent() {
       </div>
 
       {currentRoomKey && (
-        <div style={{ padding: "8px 14px 12px", position: "relative" }}>
+        <div style={{ padding: "6px 14px 12px", position: "relative" }}>
+          {activeRoomTypingNames.length > 0 && (
+            <div style={{ fontSize: 11, color: "#9ca3af", marginBottom: 4, paddingLeft: 4 }}>
+              <strong>{activeRoomTypingNames.join(", ")}</strong>{" "}
+              {activeLang === "el" ? "πληκτρολογεί..." : "is typing..."}
+            </div>
+          )}
+
+          {replyingTo && (
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                padding: "5px 10px",
+                marginBottom: 6,
+                borderRadius: 8,
+                background: "rgba(99, 102, 241, 0.16)",
+                fontSize: 11.5,
+              }}
+            >
+              <span>
+                Replying to <strong>@{replyingTo.sender}</strong>
+              </span>
+              <button
+                type="button"
+                className="miscord-btn"
+                style={{ padding: "1px 6px", fontSize: 10 }}
+                onClick={() => setReplyingTo(null)}
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
+          {pendingAttachment && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                padding: "6px 10px",
+                marginBottom: 6,
+                borderRadius: 8,
+                background: "rgba(255,255,255,0.06)",
+                fontSize: 11.5,
+              }}
+            >
+              <span>📎 {pendingAttachment.name}</span>
+              <button
+                type="button"
+                className="miscord-btn danger"
+                style={{ padding: "1px 6px", fontSize: 10 }}
+                onClick={() => setPendingAttachment(null)}
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
           {mentionCandidates.length > 0 && (
             <div
               style={{
                 position: "absolute",
-                bottom: 54,
+                bottom: 58,
                 left: 14,
                 width: 240,
                 background: "#14161f",
@@ -1608,7 +2186,58 @@ function AppContent() {
             </div>
           )}
 
-          <div style={{ display: "flex", gap: 8 }}>
+          {showEmojiPicker && (
+            <div className="mc-emoji-picker">
+              <div style={{ fontSize: 10.5, fontWeight: 700, color: theme.muted }}>MINIMAL EMOJIS</div>
+              <div className="mc-emoji-grid">
+                {MINIMAL_EMOJIS.map((em) => (
+                  <button
+                    key={em.code}
+                    type="button"
+                    className="mc-emoji-btn"
+                    title={em.label}
+                    onClick={() => setMessage((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}${em.code} `)}
+                  >
+                    {em.render(18)}
+                  </button>
+                ))}
+              </div>
+              {customEmojis.length > 0 && (
+                <>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, color: theme.muted, marginTop: 4 }}>
+                    SERVER CUSTOM EMOJIS
+                  </div>
+                  <div className="mc-emoji-grid">
+                    {customEmojis.map((ce) => (
+                      <button
+                        key={ce.name}
+                        type="button"
+                        className="mc-emoji-btn"
+                        title={`:${ce.name}:`}
+                        onClick={() => setMessage((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}:${ce.name}: `)}
+                      >
+                        <img src={ce.url} alt={ce.name} style={{ width: 20, height: 20, objectFit: "contain" }} />
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <label className="miscord-btn" title="Attach image or file" style={{ padding: "8px 10px" }}>
+              +
+              <input
+                type="file"
+                style={{ display: "none" }}
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (f) await handleAttachFile(f);
+                  e.target.value = "";
+                }}
+              />
+            </label>
             <input
               className="miscord-input"
               value={message}
@@ -1616,6 +2245,15 @@ function AppContent() {
               onKeyDown={(e) => e.key === "Enter" && handleSendMessage()}
               placeholder={`${t.messagePlaceholder}${activeDmUser ? `@${activeDmUser.username}` : `#${activeRoomName || "general"}`}`}
             />
+            <button
+              type="button"
+              className={`miscord-btn ${showEmojiPicker ? "primary" : ""}`}
+              title="Minimal Emojis"
+              onClick={() => setShowEmojiPicker((v) => !v)}
+              style={{ padding: "7px 9px", display: "grid", placeItems: "center" }}
+            >
+              {MINIMAL_EMOJIS[0].render(17)}
+            </button>
             <button type="button" className="miscord-btn primary" onClick={handleSendMessage}>
               Send
             </button>
@@ -1630,40 +2268,73 @@ function AppContent() {
       <div style={{ fontSize: 10, fontWeight: 700, color: theme.muted }}>
         {t.online} — {onlineMembers.length}
       </div>
-      {onlineMembers.map((m) => (
-        <div
-          key={m.id}
-          onClick={() => setInspectedMember(m)}
-          style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 6px", cursor: "pointer", fontSize: 12 }}
-        >
-          <AvatarBadge user={m} size={24} status={m.effectiveStatus} />
-          <span style={{ flex: 1 }}>{m.username}</span>
-          {activeHub && m.id === activeHub.owner_id && (
-            <span style={{ fontSize: 10, color: "#f59e0b", fontWeight: 700 }}>👑</span>
-          )}
-        </div>
-      ))}
+      {onlineMembers.map((m) => {
+        const role = getMemberRole(m);
+        return (
+          <div
+            key={m.id}
+            onClick={() => setInspectedMember(m)}
+            style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 6px", cursor: "pointer", fontSize: 12 }}
+          >
+            <AvatarBadge user={m} size={24} status={m.effectiveStatus} />
+            <span style={{ flex: 1, color: role?.color || undefined }}>{m.username}</span>
+            {role && (
+              <span
+                style={{
+                  fontSize: 9.5,
+                  padding: "1px 6px",
+                  borderRadius: 999,
+                  background: "rgba(255,255,255,0.08)",
+                  color: role.color,
+                  fontWeight: 700,
+                }}
+              >
+                {role.name}
+              </span>
+            )}
+            {activeHub && m.id === activeHub.owner_id && (
+              <span style={{ fontSize: 10, color: "#f59e0b", fontWeight: 700 }}>👑</span>
+            )}
+          </div>
+        );
+      })}
       <div style={{ fontSize: 10, fontWeight: 700, color: theme.muted, marginTop: 6 }}>
         {t.offline} — {offlineMembers.length}
       </div>
-      {offlineMembers.map((m) => (
-        <div
-          key={m.id}
-          onClick={() => setInspectedMember(m)}
-          style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 6px", opacity: 0.55, cursor: "pointer", fontSize: 12 }}
-        >
-          <AvatarBadge user={m} size={24} status="offline" />
-          <span style={{ flex: 1 }}>{m.username}</span>
-          {activeHub && m.id === activeHub.owner_id && (
-            <span style={{ fontSize: 10, color: "#f59e0b", fontWeight: 700 }}>👑</span>
-          )}
-        </div>
-      ))}
+      {offlineMembers.map((m) => {
+        const role = getMemberRole(m);
+        return (
+          <div
+            key={m.id}
+            onClick={() => setInspectedMember(m)}
+            style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 6px", opacity: 0.55, cursor: "pointer", fontSize: 12 }}
+          >
+            <AvatarBadge user={m} size={24} status="offline" />
+            <span style={{ flex: 1, color: role?.color || undefined }}>{m.username}</span>
+            {role && (
+              <span style={{ fontSize: 9.5, color: role.color, fontWeight: 700 }}>{role.name}</span>
+            )}
+            {activeHub && m.id === activeHub.owner_id && (
+              <span style={{ fontSize: 10, color: "#f59e0b", fontWeight: 700 }}>👑</span>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 
   return (
     <>
+      {lightboxImage && (
+        <div className="miscord-modal-backdrop" onClick={() => setLightboxImage(null)}>
+          <img
+            src={lightboxImage}
+            alt="Preview"
+            style={{ maxWidth: "90vw", maxHeight: "90vh", borderRadius: 14, boxShadow: "0 20px 50px rgba(0,0,0,0.7)" }}
+          />
+        </div>
+      )}
+
       {updateBanner && (
         <div
           style={{
@@ -1722,6 +2393,7 @@ function AppContent() {
       <MiscordShell
         hubs={myHubs}
         activeHub={activeHub}
+        unreadRoomKeys={unreadRoomKeys}
         onSelectHub={handleSelectHub}
         onCreateHub={() => {
           setNewHubName("");
@@ -1868,21 +2540,6 @@ function AppContent() {
               onChange={(e) => setEditServerIcon(e.target.value)}
               placeholder="Server Icon URL (https://...)"
             />
-            <input
-              className="miscord-input"
-              value={editServerDescription}
-              onChange={(e) => setEditServerDescription(e.target.value)}
-              placeholder={t.serverDescription}
-            />
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <span style={{ fontSize: 12, color: theme.muted }}>Server Color:</span>
-              <input
-                type="color"
-                value={editServerColor}
-                onChange={(e) => setEditServerColor(e.target.value)}
-                style={{ width: 36, height: 28, border: "none", background: "transparent", cursor: "pointer" }}
-              />
-            </div>
             <select
               className="miscord-input"
               value={editServerPrivacy}
@@ -1892,6 +2549,86 @@ function AppContent() {
               <option value="request">{t.privacyRequest}</option>
               <option value="public">{t.privacyPublic}</option>
             </select>
+
+            {isOwnerOfActiveHub && (
+              <>
+                <div style={{ borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: 8 }}>
+                  <div style={{ fontSize: 11.5, fontWeight: 700, marginBottom: 6 }}>Custom Server Emojis (:shortcode:)</div>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <input
+                      className="miscord-input"
+                      value={newEmojiName}
+                      onChange={(e) => setNewEmojiName(e.target.value)}
+                      placeholder="Emoji name (e.g. gg)"
+                    />
+                    <label className="miscord-btn" style={{ whiteSpace: "nowrap" }}>
+                      Upload
+                      <input
+                        type="file"
+                        accept="image/*"
+                        style={{ display: "none" }}
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          if (f) setNewEmojiUrl(await fileToDataUrl(f));
+                        }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="miscord-btn primary"
+                      onClick={() => {
+                        if (newEmojiName.trim() && newEmojiUrl) {
+                          socket.emit("add_server_emoji", {
+                            hubId: activeHub.id,
+                            name: newEmojiName.trim(),
+                            url: newEmojiUrl,
+                          });
+                          setNewEmojiName("");
+                          setNewEmojiUrl("");
+                        }
+                      }}
+                    >
+                      Add
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: 8 }}>
+                  <div style={{ fontSize: 11.5, fontWeight: 700, marginBottom: 6 }}>Server Roles</div>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <input
+                      className="miscord-input"
+                      value={newRoleName}
+                      onChange={(e) => setNewRoleName(e.target.value)}
+                      placeholder="Role name (e.g. Admin, VIP)"
+                    />
+                    <input
+                      type="color"
+                      value={newRoleColor}
+                      onChange={(e) => setNewRoleColor(e.target.value)}
+                      style={{ width: 42, height: 36, border: "none", background: "transparent" }}
+                    />
+                    <button
+                      type="button"
+                      className="miscord-btn primary"
+                      onClick={() => {
+                        if (newRoleName.trim()) {
+                          socket.emit("create_role", {
+                            hubId: activeHub.id,
+                            name: newRoleName.trim(),
+                            color: newRoleColor,
+                          });
+                          setNewRoleName("");
+                        }
+                      }}
+                    >
+                      Add
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
               {activeHub.owner_id === currentUser.id ? (
                 <button
@@ -2147,7 +2884,7 @@ function AppContent() {
         </div>
       )}
 
-      {/* Comprehensive Miscord Settings Modal */}
+      {/* Comprehensive Miscord Settings Modal with Live Mic Bar */}
       {showUserSettings && (
         <div className="miscord-modal-backdrop" onClick={() => { setCapturingPttKey(false); setShowUserSettings(false); }}>
           <div className="miscord-modal" onClick={(e) => e.stopPropagation()}>
@@ -2387,12 +3124,15 @@ function AppContent() {
                 <div>
                   <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: theme.muted, marginBottom: 4 }}>
                     <span>{t.micTest}</span>
-                    <span>Threshold: {vadThreshold}</span>
+                    <span style={{ color: isSpeaking ? "#22c55e" : theme.muted, fontWeight: 700 }}>
+                      {isSpeaking ? "Voice Detected" : `Sensitivity: ${vadThreshold}`}
+                    </span>
                   </div>
                   <div
                     style={{
+                      position: "relative",
                       width: "100%",
-                      height: 8,
+                      height: 10,
                       borderRadius: 999,
                       background: "rgba(255,255,255,0.1)",
                       overflow: "hidden",
@@ -2404,7 +3144,17 @@ function AppContent() {
                         width: `${micLevel}%`,
                         height: "100%",
                         background: isSpeaking ? "#22c55e" : "#5865f2",
-                        transition: "width 0.08s linear",
+                        transition: "width 0.06s linear",
+                      }}
+                    />
+                    <div
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        bottom: 0,
+                        left: `${Math.min(98, Math.round((vadThreshold / 60) * 100))}%`,
+                        width: 2,
+                        background: "#facc15",
                       }}
                     />
                   </div>
@@ -2556,6 +3306,30 @@ function AppContent() {
                 </div>
               </div>
             </div>
+            {isOwnerOfActiveHub && activeHub && (activeHub.roles || []).length > 0 && (
+              <div>
+                <div style={{ fontSize: 11, color: theme.muted, marginBottom: 4 }}>Assign Server Role</div>
+                <select
+                  className="miscord-input"
+                  value={inspectedMember.rolesMap?.[activeHub.id] || ""}
+                  onChange={(e) => {
+                    socket.emit("assign_role", {
+                      userId: inspectedMember.id,
+                      hubId: activeHub.id,
+                      roleId: e.target.value || null,
+                    });
+                    setInspectedMember(null);
+                  }}
+                >
+                  <option value="">No Role</option>
+                  {(activeHub.roles || []).map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             {inspectedMember.id !== currentUser.id && (
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <button type="button" className="miscord-btn primary" onClick={() => openDirectMessage(inspectedMember)}>

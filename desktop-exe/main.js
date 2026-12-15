@@ -26,11 +26,10 @@ let pickerWindow = null;
 let pendingPickerResolve = null;
 let tray = null;
 let isQuitting = false;
-let blinkTimer = null;
-let blinkState = false;
 let isInVoiceCall = false;
 let isSpeakingInCall = false;
-let redDotTrayImage = null;
+let idleCallTrayImage = null;
+let activeSpeakingTrayImage = null;
 
 function getWindowIconPath() {
   const ico = nativeImage.createFromPath(ICO_PATH);
@@ -47,49 +46,39 @@ function getBaseTrayIcon() {
   return png.resize({ width: 16, height: 16 });
 }
 
-function getRedDotTrayIcon() {
-  if (redDotTrayImage && !redDotTrayImage.isEmpty()) {
-    return redDotTrayImage;
-  }
-  return getBaseTrayIcon();
-}
-
 function updateTrayVoiceState({ inCall, speaking }) {
   isInVoiceCall = Boolean(inCall);
   isSpeakingInCall = Boolean(speaking);
 
-  if (blinkTimer) {
-    clearInterval(blinkTimer);
-    blinkTimer = null;
-  }
-
-  blinkState = false;
   if (!tray || tray.isDestroyed()) return;
 
   const baseIcon = getBaseTrayIcon();
-  const activeCallIcon = getRedDotTrayIcon();
 
   if (!isInVoiceCall) {
-    redDotTrayImage = null;
+    idleCallTrayImage = null;
+    activeSpeakingTrayImage = null;
     tray.setImage(baseIcon);
     tray.setToolTip("Miscord");
     return;
   }
 
-  if (!isSpeakingInCall) {
-    tray.setImage(activeCallIcon);
+  if (isSpeakingInCall) {
+    const brightIcon =
+      activeSpeakingTrayImage && !activeSpeakingTrayImage.isEmpty()
+        ? activeSpeakingTrayImage
+        : idleCallTrayImage && !idleCallTrayImage.isEmpty()
+        ? idleCallTrayImage
+        : baseIcon;
+    tray.setImage(brightIcon);
+    tray.setToolTip("Miscord — Μιλάτε σε κλήση");
+  } else {
+    const steadyIcon =
+      idleCallTrayImage && !idleCallTrayImage.isEmpty()
+        ? idleCallTrayImage
+        : baseIcon;
+    tray.setImage(steadyIcon);
     tray.setToolTip("Miscord — Σε κλήση");
-    return;
   }
-
-  tray.setToolTip("Miscord — Μιλάτε σε κλήση");
-  tray.setImage(activeCallIcon);
-
-  blinkTimer = setInterval(() => {
-    if (!tray || tray.isDestroyed()) return;
-    blinkState = !blinkState;
-    tray.setImage(blinkState ? activeCallIcon : baseIcon);
-  }, 380);
 }
 
 function sendUpdaterStatus(status, info = {}) {
@@ -288,10 +277,16 @@ ipcMain.on("select-screen-source", (_event, sourceId) => {
 
 ipcMain.on("set-voice-speaking", (_event, payload) => {
   if (typeof payload === "object" && payload !== null) {
-    if (payload.iconDataUrl) {
-      const img = nativeImage.createFromDataURL(payload.iconDataUrl);
-      if (!img.isEmpty()) {
-        redDotTrayImage = img.resize({ width: 16, height: 16 });
+    if (payload.idleIconDataUrl) {
+      const idleImg = nativeImage.createFromDataURL(payload.idleIconDataUrl);
+      if (!idleImg.isEmpty()) {
+        idleCallTrayImage = idleImg.resize({ width: 16, height: 16 });
+      }
+    }
+    if (payload.speakingIconDataUrl) {
+      const speakImg = nativeImage.createFromDataURL(payload.speakingIconDataUrl);
+      if (!speakImg.isEmpty()) {
+        activeSpeakingTrayImage = speakImg.resize({ width: 16, height: 16 });
       }
     }
     const inCall = payload.inCall !== undefined ? Boolean(payload.inCall) : true;

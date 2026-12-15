@@ -8,7 +8,7 @@ const { createClient } = require("@supabase/supabase-js");
 
 const app = express();
 app.use(cors());
-app.use(express.json({ limit: "10mb" }));
+app.use(express.json({ limit: "15mb" }));
 
 const supabase = createClient(
   process.env.SUPABASE_URL,
@@ -17,10 +17,11 @@ const supabase = createClient(
 const JWT_SECRET = process.env.JWT_SECRET || "miscord_fallback_secret";
 
 app.get("/", (req, res) => {
-  res.send("Miscord Server v3 (Floating Dock, Volume Boost & Instant Channels) is running!");
+  res.send("Miscord Server v4 (Minimal Emojis, Soundboard, Replies, Media & Roles) is running!");
 });
 
 const AVATAR_COLORS = ["#5865f2", "#23a55a", "#8b5cf6", "#f59e0b", "#ec4899", "#06b6d4"];
+const serverCustomEmojis = {}; // { [hubId]: [{ name, url }] }
 
 function generateInviteCode() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -107,6 +108,7 @@ app.post("/api/login", async (req, res) => {
 const server = http.createServer(app);
 const io = new Server(server, {
   cors: { origin: "*", methods: ["GET", "POST"] },
+  maxHttpBufferSize: 15 * 1024 * 1024,
 });
 
 const onlineUsers = {};
@@ -130,6 +132,11 @@ async function sendUserWorkspace(socket, userId) {
         owner_id: h.owner_id,
         privacy: h.privacy || "private",
         invite_code: h.invite_code || "",
+        icon_url: h.icon_url || "",
+        banner_url: h.banner_url || "",
+        description: h.description || "",
+        accent_color: h.accent_color || "#5865f2",
+        customEmojis: serverCustomEmojis[h.id] || [],
         memberIds: (allMemberships || []).filter((m) => m.hub_id === h.id).map((m) => m.user_id),
         roles: (rolesData || []).filter((r) => r.hub_id === h.id),
         textRooms: (roomsData || []).filter((r) => r.hub_id === h.id && r.type === "text"),
@@ -217,23 +224,6 @@ io.on("connection", async (socket) => {
     await sendUserWorkspace(socket, user.id);
     socket.emit("voice_state_update", voiceParticipants);
     await broadcastMembers();
-    socket.on("delete_room", ({ hubId, type, roomId, roomName, requesterId }) => {
-  const hub = hubs.find((h) => h.id === hubId);
-  if (!hub || hub.owner_id !== requesterId) return;
-  if (type === "text") {
-    hub.textRooms = (hub.textRooms || []).filter((r) => r.id !== roomId && r.name !== roomName);
-  } else if (type === "voice") {
-    hub.voiceRooms = (hub.voiceRooms || []).filter((r) => r.id !== roomId && r.name !== roomName);
-  }
-  broadcastWorkspaceSync();
-});
-
-socket.on("kick_member", ({ hubId, targetUserId, requesterId }) => {
-  const hub = hubs.find((h) => h.id === hubId);
-  if (!hub || hub.owner_id !== requesterId || targetUserId === requesterId) return;
-  hub.memberIds = (hub.memberIds || []).filter((id) => id !== targetUserId);
-  broadcastWorkspaceSync();
-});
   });
 
   // --- FRIENDS SYSTEM ---
@@ -303,6 +293,7 @@ socket.on("kick_member", ({ hubId, targetUserId, requesterId }) => {
       }
 
       await supabase.from("hub_members").insert([{ hub_id: newId, user_id: ownerId }]);
+      await supabase.from("rooms").insert([{ hub_id: newId, name: "general", type: "text", topic: "", bitrate: 384 }]);
       socket.emit("toast_notification", { type: "success", text: `Server "${hubName.trim()}" created!` });
       await syncAllConnectedWorkspaces();
     } catch (err) {
@@ -310,8 +301,31 @@ socket.on("kick_member", ({ hubId, targetUserId, requesterId }) => {
     }
   });
 
-  socket.on("update_hub", async ({ hubId, name, privacy }) => {
-    await supabase.from("hubs").update({ name: name.trim(), privacy }).eq("id", hubId);
+  socket.on("update_hub", async ({ hubId, name, privacy, icon_url, banner_url, description, accent_color }) => {
+    const patch = { name: name.trim(), privacy };
+    if (icon_url !== undefined) patch.icon_url = icon_url;
+    if (banner_url !== undefined) patch.banner_url = banner_url;
+    if (description !== undefined) patch.description = description;
+    if (accent_color !== undefined) patch.accent_color = accent_color;
+    await supabase.from("hubs").update(patch).eq("id", hubId);
+    await syncAllConnectedWorkspaces();
+  });
+
+  socket.on("add_server_emoji", async ({ hubId, name, url }) => {
+    if (!hubId || !name || !url) return;
+    const clean = name.trim().toLowerCase().replace(/[^a-z0-9_]/g, "");
+    if (!clean) return;
+    if (!serverCustomEmojis[hubId]) serverCustomEmojis[hubId] = [];
+    serverCustomEmojis[hubId] = [
+      ...serverCustomEmojis[hubId].filter((e) => e.name !== clean),
+      { name: clean, url },
+    ];
+    await syncAllConnectedWorkspaces();
+  });
+
+  socket.on("delete_server_emoji", async ({ hubId, name }) => {
+    if (!hubId || !serverCustomEmojis[hubId]) return;
+    serverCustomEmojis[hubId] = serverCustomEmojis[hubId].filter((e) => e.name !== name);
     await syncAllConnectedWorkspaces();
   });
 
@@ -365,6 +379,13 @@ socket.on("kick_member", ({ hubId, targetUserId, requesterId }) => {
     await syncAllConnectedWorkspaces();
   });
 
+  socket.on("kick_member", async ({ hubId, targetUserId, requesterId }) => {
+    const { data: hub } = await supabase.from("hubs").select("owner_id").eq("id", hubId).single();
+    if (!hub || hub.owner_id !== requesterId || targetUserId === requesterId) return;
+    await supabase.from("hub_members").delete().eq("hub_id", hubId).eq("user_id", targetUserId);
+    await syncAllConnectedWorkspaces();
+  });
+
   // --- ROLES ---
   socket.on("create_role", async ({ hubId, name, color }) => {
     await supabase.from("server_roles").insert([{ hub_id: hubId, name: name.trim(), color }]);
@@ -386,7 +407,7 @@ socket.on("kick_member", ({ hubId, targetUserId, requesterId }) => {
     await broadcastMembers();
   });
 
-  // --- CHANNELS (FIXED CREATION & INSTANT SYNC) ---
+  // --- CHANNELS ---
   socket.on("create_room", async ({ hubId, type, roomName, topic }) => {
     const cleanName = roomName.trim().toLowerCase().replace(/\s+/g, "-");
     if (!cleanName) return;
@@ -396,7 +417,6 @@ socket.on("kick_member", ({ hubId, targetUserId, requesterId }) => {
       .insert([{ hub_id: hubId, name: cleanName, type, topic: topic || "", bitrate: 384 }]);
 
     if (error) {
-      console.error("Create room DB error:", error.message);
       return socket.emit("toast_notification", { type: "error", text: `Channel Error: ${error.message}` });
     }
 
@@ -411,28 +431,33 @@ socket.on("kick_member", ({ hubId, targetUserId, requesterId }) => {
     await syncAllConnectedWorkspaces();
   });
 
-  socket.on("delete_room", async ({ roomId }) => {
-    await supabase.from("rooms").delete().eq("id", roomId);
+  socket.on("delete_room", async ({ hubId, type, roomId, roomName, requesterId }) => {
+    if (hubId && requesterId) {
+      const { data: hub } = await supabase.from("hubs").select("owner_id").eq("id", hubId).single();
+      if (!hub || hub.owner_id !== requesterId) return;
+    }
+    if (roomId) {
+      await supabase.from("rooms").delete().eq("id", roomId);
+    } else if (hubId && roomName) {
+      await supabase.from("rooms").delete().eq("hub_id", hubId).eq("name", roomName).eq("type", type || "text");
+    }
     await syncAllConnectedWorkspaces();
   });
 
-  // --- MESSAGES & DMs (FIXED SEND & PERSISTENCE) ---
+  // --- MESSAGES, ATTACHMENTS, REPLIES & REACTIONS ---
   socket.on("join_room", async (roomKey) => {
     if (!roomKey) return;
     socket.join(roomKey);
-    const { data: history, error } = await supabase
+    const { data: history } = await supabase
       .from("messages")
       .select("*")
       .eq("room_key", roomKey)
       .order("created_at", { ascending: true })
       .limit(120);
 
-    if (error) {
-      console.error("Room history error:", error.message);
-    }
-
     const formatted = (history || []).map((m) => ({
       id: m.id,
+      roomKey: m.room_key,
       sender: m.sender,
       avatar_color: m.avatar_color,
       content: m.content,
@@ -444,31 +469,45 @@ socket.on("kick_member", ({ hubId, targetUserId, requesterId }) => {
   });
 
   socket.on("send_message", async (data) => {
-    const { roomKey, sender, avatar_color, content, reply_to } = data;
-    if (!roomKey || !content) return;
+    const { roomKey, sender, avatar_color, avatar_url, content, reply_to, attachment } = data;
+    if (!roomKey || (!content && !attachment)) return;
     socket.join(roomKey);
+
+    let storedContent = content || "";
+    if (attachment && attachment.dataUrl) {
+      storedContent = `${storedContent}\n__MC_ATTACH__${JSON.stringify(attachment)}`.trim();
+    }
 
     const { data: inserted, error } = await supabase
       .from("messages")
-      .insert([{ room_key: roomKey, sender, avatar_color, content, reply_to: reply_to || null, reactions: {} }])
+      .insert([{
+        room_key: roomKey,
+        sender,
+        avatar_color,
+        content: storedContent,
+        reply_to: reply_to || null,
+        reactions: {},
+      }])
       .select("*")
       .single();
 
     if (error) {
-      console.error("Send message DB error:", error.message);
       return socket.emit("toast_notification", { type: "error", text: `Message Error: ${error.message}` });
     }
 
     if (inserted) {
-      io.to(roomKey).emit("receive_message", {
+      const payload = {
         id: inserted.id,
+        roomKey: inserted.room_key,
         sender: inserted.sender,
         avatar_color: inserted.avatar_color,
+        avatar_url: avatar_url || "",
         content: inserted.content,
         reply_to: inserted.reply_to,
         reactions: inserted.reactions || {},
         timestamp: new Date(inserted.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      });
+      };
+      io.emit("receive_message", payload);
     }
   });
 
@@ -498,7 +537,8 @@ socket.on("kick_member", ({ hubId, targetUserId, requesterId }) => {
   });
 
   socket.on("typing", ({ roomKey, username, isTyping }) => {
-    socket.to(roomKey).emit("user_typing", { username, isTyping });
+    if (!roomKey) return;
+    socket.to(roomKey).emit("user_typing", { roomKey, username, isTyping });
   });
 
   // --- PROFILE, THEME & LANGUAGE ---
@@ -526,7 +566,7 @@ socket.on("kick_member", ({ hubId, targetUserId, requesterId }) => {
     }
   });
 
-  // --- VOICE & SCREEN SHARE ---
+  // --- VOICE, SOUNDBOARD & WEBRTC ---
   socket.on("join_voice", ({ voiceKey, username, avatar_color, avatar_url }) => {
     socket.join(voiceKey);
     if (!voiceParticipants[voiceKey]) voiceParticipants[voiceKey] = [];
@@ -540,7 +580,13 @@ socket.on("kick_member", ({ hubId, targetUserId, requesterId }) => {
       isSharingScreen: false,
     });
     socket.to(voiceKey).emit("user_joined_voice", { socketId: socket.id, username });
+    io.to(voiceKey).emit("voice_participants", voiceParticipants[voiceKey]);
     io.emit("voice_state_update", voiceParticipants);
+  });
+
+  socket.on("play_soundboard", ({ voiceKey, soundId, username }) => {
+    if (!voiceKey || !soundId) return;
+    io.to(voiceKey).emit("soundboard_triggered", { soundId, username });
   });
 
   socket.on("speaking_state", ({ voiceKey, isSpeaking }) => {
@@ -568,9 +614,22 @@ socket.on("kick_member", ({ hubId, targetUserId, requesterId }) => {
     socket.leave(voiceKey);
     if (voiceParticipants[voiceKey]) {
       voiceParticipants[voiceKey] = voiceParticipants[voiceKey].filter((u) => u.socketId !== socket.id);
+      io.to(voiceKey).emit("voice_participants", voiceParticipants[voiceKey]);
     }
     socket.to(voiceKey).emit("user_left_voice", socket.id);
     io.emit("voice_state_update", voiceParticipants);
+  });
+
+  socket.on("voice_offer", ({ to, offer }) => {
+    io.to(to).emit("voice_offer", { from: socket.id, offer });
+  });
+
+  socket.on("voice_answer", ({ to, answer }) => {
+    io.to(to).emit("voice_answer", { from: socket.id, answer });
+  });
+
+  socket.on("voice_ice", ({ to, candidate }) => {
+    io.to(to).emit("voice_ice", { from: socket.id, candidate });
   });
 
   socket.on("webrtc_signal", ({ to, from, signal }) => {
@@ -584,6 +643,7 @@ socket.on("kick_member", ({ hubId, targetUserId, requesterId }) => {
       voiceParticipants[voiceKey] = voiceParticipants[voiceKey].filter((u) => u.socketId !== socket.id);
       if (voiceParticipants[voiceKey].length !== before) {
         socket.to(voiceKey).emit("user_left_voice", socket.id);
+        io.to(voiceKey).emit("voice_participants", voiceParticipants[voiceKey]);
       }
     }
     io.emit("voice_state_update", voiceParticipants);
@@ -593,5 +653,5 @@ socket.on("kick_member", ({ hubId, targetUserId, requesterId }) => {
 
 const PORT = process.env.PORT || 3001;
 server.listen(PORT, () => {
-  console.log(`Miscord Server v3 running on port ${PORT}`);
+  console.log(`Miscord Server v4 running on port ${PORT}`);
 });
