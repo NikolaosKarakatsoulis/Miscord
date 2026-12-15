@@ -1392,7 +1392,37 @@ function AppContent() {
     };
     const onMembers = (list) => setMembers(list || []);
     const onHistory = (history) => setMessages(history || []);
+    const triggerMessageNotification = (senderName, messageText) => {
+  const isBackground = document.hidden || !document.hasFocus();
+  if (!isBackground) return;
+
+  const cleanText = (messageText || "Έστειλε ένα αρχείο/εικόνα").slice(0, 120);
+
+  if (window.electronAPI?.notify) {
+    window.electronAPI.notify(senderName, cleanText);
+    return;
+  }
+
+  if ("Notification" in window) {
+    if (Notification.permission === "granted") {
+      const n = new Notification(senderName, { body: cleanText, silent: false });
+      n.onclick = () => {
+        window.focus();
+        n.close();
+      };
+    } else if (Notification.permission !== "denied") {
+      Notification.requestPermission().then((perm) => {
+        if (perm === "granted") {
+          new Notification(senderName, { body: cleanText });
+        }
+      });
+    }
+  }
+};
     const onMessage = (data) => {
+      if (data?.sender && data.sender !== currentUser?.username) {
+  triggerMessageNotification(data.sender, data.content);
+}
       const activeKey = currentRoomKeyRef.current;
       if (data?.roomKey && data.roomKey === activeKey) {
         setMessages((prev) => (prev.some((m) => m.id === data.id) ? prev : [...prev, data]));

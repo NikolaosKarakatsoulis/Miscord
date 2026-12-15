@@ -397,6 +397,37 @@ app.on("browser-window-created", (_event, win) => {
 });
 
 app.whenReady().then(() => {
+  const { session, Notification, ipcMain } = require("electron");
+
+// 1. Αυτόματη έγκριση αδειών για Notifications & Media
+session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+  if (permission === "notifications" || permission === "media") {
+    return callback(true);
+  }
+  callback(false);
+});
+
+// 2. Προαιρετικό native Electron notification μέσω IPC (για Windows Action Center & ήχο)
+ipcMain.on("show-desktop-notification", (_event, { title, body }) => {
+  if (Notification.isSupported()) {
+    const notif = new Notification({
+      title: title || "Miscord",
+      body: body || "Νέο μήνυμα",
+      silent: false,
+    });
+    notif.on("click", () => {
+      if (mainWindow) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      }
+    });
+    notif.show();
+  }
+  if (mainWindow && !mainWindow.isFocused()) {
+    mainWindow.flashFrame(true);
+  }
+});
   if (process.platform === "darwin" && app.dock) {
     const dockIcon = nativeImage.createFromPath(PNG_PATH);
     if (!dockIcon.isEmpty()) app.dock.setIcon(dockIcon);

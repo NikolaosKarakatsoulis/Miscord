@@ -19,5 +19,6 @@ contextBridge.exposeInMainWorld("miscordDesktop", {
 });
 
 contextBridge.exposeInMainWorld("electronAPI", {
+  notify: (title, body) => ipcRenderer.send("show-desktop-notification", { title, body }),
   windowControl,
 });
