@@ -592,3 +592,108 @@ select option {
   color: #cbd5e1;
   line-height: 1.05;
 }
+/* =========================================================
+   iPhone / iOS PWA & Mobile Responsive Support
+   ========================================================= */
+.mc-mobile-nav {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .mc-root {
+    height: 100dvh;
+    padding-top: env(safe-area-inset-top);
+    grid-template-rows: 50px 1fr calc(52px + env(safe-area-inset-bottom));
+  }
+
+  .mc-topbar {
+    padding: 0 10px;
+    gap: 8px;
+  }
+
+  .mc-brand-title,
+  .mc-srv-custom-btn,
+  .mc-user-meta {
+    display: none !important;
+  }
+
+  .mc-user-chip {
+    padding: 3px;
+    border-radius: 50%;
+  }
+
+  .mc-workspace,
+  .mc-workspace.mode-focus,
+  .mc-workspace.mode-stage {
+    grid-template-columns: 1fr !important;
+    padding: 8px 10px;
+    gap: 0;
+  }
+
+  .mc-panel {
+    max-height: calc(100dvh - 118px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+
+  .mc-col-channels,
+  .mc-col-chat,
+  .mc-col-members {
+    display: none;
+  }
+
+  .mc-col-channels.mc-mobile-active,
+  .mc-col-chat.mc-mobile-active,
+  .mc-col-members.mc-mobile-active {
+    display: flex;
+  }
+
+  .mc-mobile-nav {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    padding: 6px 12px calc(6px + env(safe-area-inset-bottom));
+    background: rgba(12, 14, 20, 0.92);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(20px);
+    z-index: 50;
+  }
+
+  .mc-mobile-nav-btn {
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.04);
+    color: #9ca3af;
+    border-radius: 10px;
+    font-size: 12px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+
+  .mc-mobile-nav-btn.active {
+    background: color-mix(in srgb, var(--mc-accent) 28%, transparent);
+    border-color: var(--mc-accent);
+    color: #ffffff;
+  }
+
+  .mc-mobile-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #ef4444;
+  }
+
+  .mc-emoji-picker {
+    right: 8px;
+    left: 8px;
+    width: auto;
+  }
+
+  .mc-drawer,
+  .mc-server-identity-card {
+    right: 10px;
+    left: 10px;
+    width: auto;
+  }
+}
