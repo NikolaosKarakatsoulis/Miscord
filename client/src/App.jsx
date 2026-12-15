@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import io from "socket.io-client";
 
 const SERVER_URL = import.meta.env.VITE_SERVER_URL || "http://localhost:3001";
@@ -423,9 +423,156 @@ const COLOR_PRESETS = [
 
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "🔥", "💀", "🎮", "🎉", "👀"];
 
+function safeJsonParse(raw, fallback = null) {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+export class AppErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { hasError: true, error };
+  }
+
+  componentDidCatch(error, info) {
+    console.error("[AppErrorBoundary]", error, info?.componentStack);
+  }
+
+  handleReset = () => {
+    this.setState({ hasError: false, error: null });
+  };
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          style={{
+            minHeight: "100vh",
+            background: "#090a0f",
+            color: "#f3f4f6",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: "12px",
+            padding: "24px",
+            textAlign: "center",
+            fontFamily: "system-ui, sans-serif",
+          }}
+        >
+          <h2 style={{ margin: 0, fontSize: "18px" }}>Κάτι πήγε στραβά στο UI</h2>
+          <p style={{ margin: 0, opacity: 0.8, maxWidth: 480, fontSize: "14px" }}>
+            {this.state.error?.message || "Άγνωστο σφάλμα απόδοσης."}
+          </p>
+          <div style={{ display: "flex", gap: "8px", marginTop: "8px" }}>
+            <button
+              type="button"
+              onClick={this.handleReset}
+              style={{
+                padding: "8px 14px",
+                borderRadius: "8px",
+                border: "1px solid rgba(255,255,255,0.2)",
+                background: "#1f2937",
+                color: "#fff",
+                cursor: "pointer",
+              }}
+            >
+              Δοκιμή ξανά
+            </button>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              style={{
+                padding: "8px 14px",
+                borderRadius: "8px",
+                border: "none",
+                background: "#5865f2",
+                color: "#fff",
+                cursor: "pointer",
+              }}
+            >
+              Ανανέωση σελίδας
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    return this.props.children;
+  }
+}
+
+function useSafeMouseMove(onMove, { enabled = true, minIntervalMs = 32 } = {}) {
+  const callbackRef = useRef(onMove);
+  const rafRef = useRef(null);
+  const latestCoordsRef = useRef(null);
+  const lastRunRef = useRef(0);
+
+  callbackRef.current = onMove;
+
+  useEffect(() => {
+    if (!enabled || typeof window === "undefined") return;
+
+    const flush = () => {
+      rafRef.current = null;
+      const coords = latestCoordsRef.current;
+      if (!coords) return;
+
+      const now = performance.now();
+      if (now - lastRunRef.current < minIntervalMs) {
+        rafRef.current = window.requestAnimationFrame(flush);
+        return;
+      }
+
+      lastRunRef.current = now;
+      try {
+        callbackRef.current?.(coords);
+      } catch (err) {
+        console.error("[useSafeMouseMove]", err);
+      }
+    };
+
+    const handlePointerMove = (e) => {
+      if (
+        typeof e.clientX !== "number" ||
+        typeof e.clientY !== "number" ||
+        !Number.isFinite(e.clientX) ||
+        !Number.isFinite(e.clientY)
+      ) {
+        return;
+      }
+
+      latestCoordsRef.current = { x: e.clientX, y: e.clientY, event: e };
+      if (rafRef.current === null) {
+        rafRef.current = window.requestAnimationFrame(flush);
+      }
+    };
+
+    window.addEventListener("pointermove", handlePointerMove, { passive: true });
+
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [enabled, minIntervalMs]);
+}
+
 function playSoundboardTone(type) {
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.connect(gain);
@@ -501,11 +648,10 @@ function AvatarBadge({ user, size = 32, status, borderColor = "#111214" }) {
   );
 }
 
-function App() {
-  const [currentUser, setCurrentUser] = useState(() => {
-    const saved = localStorage.getItem("miscord_user");
-    return saved ? JSON.parse(saved) : null;
-  });
+function AppContent() {
+  const [currentUser, setCurrentUser] = useState(() =>
+    safeJsonParse(localStorage.getItem("miscord_user"), null)
+  );
   const [authMode, setAuthMode] = useState("login");
   const [email, setEmail] = useState("");
   const [usernameInput, setUsernameInput] = useState("");
@@ -603,6 +749,11 @@ function App() {
   const typingTimeoutRef = useRef(null);
   const messagesEndRef = useRef(null);
 
+  useSafeMouseMove(({ x, y }) => {
+    document.documentElement.style.setProperty("--pointer-x", `${Math.round(x)}px`);
+    document.documentElement.style.setProperty("--pointer-y", `${Math.round(y)}px`);
+  });
+
   const lang = currentUser?.language || "en";
   const t = TRANSLATIONS[lang] || TRANSLATIONS.en;
   const theme = APP_THEMES[currentUser?.app_theme || "dark"] || APP_THEMES.dark;
@@ -626,13 +777,13 @@ function App() {
     socket.emit("authenticate_socket", currentUser);
 
     socket.on("workspace_sync", ({ myHubs: hubsList, discoverHubs: discList, pendingRequests: reqList, friendIds: fIds, incomingFriendRequests: fReqs }) => {
-      setMyHubs(hubsList);
-      setDiscoverHubs(discList);
-      setPendingRequests(reqList);
+      setMyHubs(hubsList || []);
+      setDiscoverHubs(discList || []);
+      setPendingRequests(reqList || []);
       setFriendIds(fIds || []);
       setIncomingFriendRequests(fReqs || []);
       setActiveHubId((prev) => {
-        if (prev && !hubsList.some((h) => h.id === prev)) return "";
+        if (prev && !(hubsList || []).some((h) => h.id === prev)) return "";
         return prev;
       });
     });
@@ -650,10 +801,10 @@ function App() {
       setTimeout(() => setToast(null), 4000);
     });
 
-    socket.on("members_update", (list) => setMembers(list));
-    socket.on("room_history", (history) => setMessages(history));
+    socket.on("members_update", (list) => setMembers(list || []));
+    socket.on("room_history", (history) => setMessages(history || []));
     socket.on("receive_message", (data) => setMessages((prev) => [...prev, data]));
-    socket.on("voice_state_update", (state) => setVoiceParticipants(state));
+    socket.on("voice_state_update", (state) => setVoiceParticipants(state || {}));
 
     socket.on("message_edited", ({ messageId, content }) => {
       setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, content, edited: true } : m)));
@@ -743,7 +894,6 @@ function App() {
     };
   }, [currentUser?.id]);
 
-  // --- AUTH ---
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     setAuthError("");
@@ -765,7 +915,7 @@ function App() {
         localStorage.setItem("miscord_user", JSON.stringify(data.user));
         setCurrentUser(data.user);
       }
-    } catch (err) {
+    } catch {
       setAuthError("Could not connect to server.");
     } finally {
       setAuthLoading(false);
@@ -827,7 +977,6 @@ function App() {
     closeUserSettings();
   };
 
-  // --- AUDIO DEVICES ---
   const loadRealAudioDevices = async (deviceIdToTest = selectedMicId) => {
     stopMicTest();
     try {
@@ -840,7 +989,8 @@ function App() {
       const devices = await navigator.mediaDevices.enumerateDevices();
       setAudioInputs(devices.filter((d) => d.kind === "audioinput"));
 
-      const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const audioCtx = new AudioCtx();
       const source = audioCtx.createMediaStreamSource(stream);
       const analyser = audioCtx.createAnalyser();
       analyser.fftSize = 256;
@@ -852,7 +1002,7 @@ function App() {
         const avg = dataArray.reduce((a, b) => a + b, 0) / dataArray.length;
         setMicVolumeLevel(Math.min(100, Math.round(avg * 2.5)));
       }, 80);
-    } catch (err) {}
+    } catch {}
   };
 
   const stopMicTest = () => {
@@ -864,7 +1014,6 @@ function App() {
     setMicVolumeLevel(0);
   };
 
-  // --- PER-USER VOICE VOLUME (0-200%) & STREAM VOLUME (0-100%) ---
   const handleUserVolumeChange = (socketId, val) => {
     setUserVolumes((prev) => ({ ...prev, [socketId]: val }));
     const gainNode = gainNodesRef.current[socketId];
@@ -885,18 +1034,18 @@ function App() {
     }
   };
 
-  // --- VOICE & SCREEN SHARE (WITH TRAY RED DOT & RESOLUTION/FPS PREFS) ---
   const notifyDesktopTraySpeaking = (isSpeaking) => {
     try {
       if (window?.miscordDesktop?.setVoiceSpeaking) {
         window.miscordDesktop.setVoiceSpeaking(Boolean(isSpeaking));
       }
-    } catch (e) {}
+    } catch {}
   };
 
   const startVoiceActivityDetector = (stream, voiceKey) => {
     stopVoiceActivityDetector();
-    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const audioCtx = new AudioCtx();
     audioContextRef.current = audioCtx;
     const source = audioCtx.createMediaStreamSource(stream);
     const analyser = audioCtx.createAnalyser();
@@ -930,17 +1079,12 @@ function App() {
   };
 
   const getSavedStreamPrefs = () => {
-    try {
-      const raw = localStorage.getItem("miscord_stream_prefs");
-      const parsed = raw ? JSON.parse(raw) : {};
-      return {
-        width: Number(parsed.width) || 1920,
-        height: Number(parsed.height) || 1080,
-        fps: Number(parsed.fps) || 60,
-      };
-    } catch {
-      return { width: 1920, height: 1080, fps: 60 };
-    }
+    const parsed = safeJsonParse(localStorage.getItem("miscord_stream_prefs"), {});
+    return {
+      width: Number(parsed?.width) || 1920,
+      height: Number(parsed?.height) || 1080,
+      fps: Number(parsed?.fps) || 60,
+    };
   };
 
   const boostVideoBitrate = async (pc, maxFps = 60) => {
@@ -955,7 +1099,7 @@ function App() {
           await sender.setParameters(params);
         }
       }
-    } catch (e) {}
+    } catch {}
   };
 
   const createPeerConnection = (remoteSocketId) => {
@@ -981,7 +1125,8 @@ function App() {
         audioEl.srcObject = event.streams[0];
 
         try {
-          const ctx = new (window.AudioContext || window.webkitAudioContext)();
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          const ctx = new AudioCtx();
           const src = ctx.createMediaStreamSource(event.streams[0]);
           const gainNode = ctx.createGain();
           const savedVol = userVolumes[remoteSocketId] ?? 100;
@@ -990,7 +1135,7 @@ function App() {
           gainNode.connect(ctx.destination);
           gainNodesRef.current[remoteSocketId] = gainNode;
           audioEl.muted = true;
-        } catch (err) {}
+        } catch {}
       } else if (event.track.kind === "video") {
         setRemoteScreens((prev) => ({ ...prev, [remoteSocketId]: event.streams[0] }));
         event.track.onended = () => {
@@ -1038,7 +1183,6 @@ function App() {
         surfaceSwitching: "include",
       });
 
-      // Διαβάζουμε ξανά τα prefs σε περίπτωση που ο χρήστης τα άλλαξε μέσα στο picker παράθυρο
       const chosenPrefs = getSavedStreamPrefs();
       const videoTrack = screenStream.getVideoTracks()[0];
       if (videoTrack) {
@@ -1078,10 +1222,9 @@ function App() {
           }
         };
       }
-    } catch (err) {}
+    } catch {}
   };
 
-  // --- NAVIGATION ---
   const handleSelectHub = (hubId) => {
     setShowServerSwitcherPopout(false);
     setActiveDmUser(null);
@@ -1093,7 +1236,7 @@ function App() {
     }
     const hub = myHubs.find((h) => h.id === hubId);
     if (!hub) return;
-    const firstRoom = hub.textRooms[0]?.name || null;
+    const firstRoom = hub.textRooms?.[0]?.name || null;
     setActiveRoomName(firstRoom);
     setMessages([]);
     setTypingUsers([]);
@@ -1227,7 +1370,7 @@ function App() {
         avatar_url: currentUser.avatar_url,
       });
       startVoiceActivityDetector(stream, targetVoiceKey);
-    } catch (err) {
+    } catch {
       alert("Microphone access denied.");
     }
   };
@@ -1337,7 +1480,6 @@ function App() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh", background: theme.bgGradient, color: theme.text, position: "relative" }}>
-      {/* TOAST NOTIFICATION */}
       {toast && (
         <div
           className="liquid-btn"
@@ -1359,7 +1501,6 @@ function App() {
         </div>
       )}
 
-      {/* --- TOP LIQUID GLASS HEADER BAR --- */}
       <div className="liquid-panel" style={{ height: "56px", backgroundColor: theme.header, borderBottom: "1px solid rgba(255,255,255,0.12)", padding: "0 18px", display: "flex", alignItems: "center", justifyContent: "space-between", position: "relative", zIndex: 25 }}>
         <div style={{ display: "flex", alignItems: "center", gap: "10px", position: "relative" }}>
           <div
@@ -1563,7 +1704,6 @@ function App() {
           )}
         </div>
 
-        {/* Top Right: Profile Pill & 3D Settings Gear */}
         <div style={{ display: "flex", alignItems: "center", gap: "10px", position: "relative" }}>
           <div
             onClick={() => setShowProfilePopout((prev) => !prev)}
@@ -1695,9 +1835,7 @@ function App() {
         </div>
       </div>
 
-      {/* --- MAIN 3-COLUMN WORKSPACE --- */}
       <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
-        {/* LEFT SIDEBAR: CHANNELS, VOICE VOLUME SLIDERS & FRIENDS DMs */}
         <div className="liquid-panel" style={{ width: "260px", backgroundColor: theme.sidebar, display: "flex", flexDirection: "column", justifyContent: "space-between", borderRight: "1px solid rgba(255,255,255,0.1)" }}>
           <div style={{ padding: "14px 10px", overflowY: "auto", flex: 1 }}>
             {activeHub ? (
@@ -1922,7 +2060,6 @@ function App() {
           )}
         </div>
 
-        {/* CENTER CHAT & STREAM THEATER */}
         <div style={{ flex: 1, display: "flex", flexDirection: "column", backgroundColor: theme.chat, minWidth: 0 }}>
           {(Object.keys(remoteScreens).length > 0 || localScreenPreview) && (
             <div className="liquid-panel" style={{ padding: "14px 20px", backgroundColor: "rgba(10, 12, 18, 0.72)", borderBottom: "1px solid rgba(255,255,255,0.14)", display: "flex", gap: "14px", justifyContent: "center", flexWrap: "wrap" }}>
@@ -2228,7 +2365,6 @@ function App() {
           )}
         </div>
 
-        {/* --- RIGHT FLOATING VERTICAL macOS-STYLE PILL DOCK --- */}
         <div style={{ padding: "16px 18px 16px 8px", display: "flex", alignItems: "center" }}>
           <div
             className="liquid-modal"
@@ -2354,7 +2490,6 @@ function App() {
         </div>
       </div>
 
-      {/* --- MODAL: QUICK POLL --- */}
       {showPollModal && (
         <div onClick={() => setShowPollModal(false)} style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0, 0, 0, 0.72)", backdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50 }}>
           <div onClick={(e) => e.stopPropagation()} className="liquid-modal" style={{ backgroundColor: "rgba(24, 26, 34, 0.88)", color: "#f4f5f8", padding: "24px", borderRadius: "18px", width: "400px" }}>
@@ -2371,7 +2506,6 @@ function App() {
         </div>
       )}
 
-      {/* --- MODAL: ADD FRIEND --- */}
       {showAddFriendModal && (
         <div onClick={() => setShowAddFriendModal(false)} style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0, 0, 0, 0.72)", backdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50 }}>
           <div onClick={(e) => e.stopPropagation()} className="liquid-modal" style={{ backgroundColor: "rgba(24, 26, 34, 0.85)", color: "#f4f5f8", padding: "24px", borderRadius: "18px", width: "400px" }}>
@@ -2410,7 +2544,6 @@ function App() {
         </div>
       )}
 
-      {/* --- MODAL: INVITE PEOPLE --- */}
       {showInviteModal && activeHub && (
         <div onClick={() => setShowInviteModal(false)} style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0, 0, 0, 0.72)", backdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50 }}>
           <div onClick={(e) => e.stopPropagation()} className="liquid-modal" style={{ backgroundColor: "rgba(24, 26, 34, 0.85)", color: "#f4f5f8", padding: "24px", borderRadius: "18px", width: "420px" }}>
@@ -2422,7 +2555,7 @@ function App() {
               <button
                 type="button"
                 onClick={() => {
-                  navigator.clipboard.writeText(activeHub.invite_code);
+                  navigator.clipboard?.writeText(activeHub.invite_code).catch(() => {});
                   setToast({ type: "success", text: "Invite code copied!" });
                   setTimeout(() => setToast(null), 2500);
                 }}
@@ -2445,7 +2578,6 @@ function App() {
         </div>
       )}
 
-      {/* --- MODAL: EXPLORE PUBLIC SERVERS --- */}
       {showExploreModal && (
         <div onClick={() => setShowExploreModal(false)} style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0, 0, 0, 0.75)", backdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50 }}>
           <div onClick={(e) => e.stopPropagation()} className="liquid-modal" style={{ backgroundColor: "rgba(24, 26, 34, 0.88)", color: "#f4f5f8", padding: "24px", borderRadius: "18px", width: "520px", maxWidth: "95vw", maxHeight: "85vh", overflowY: "auto" }}>
@@ -2537,7 +2669,6 @@ function App() {
         </div>
       )}
 
-      {/* --- MODAL: CREATE SERVER --- */}
       {showCreateHubModal && (
         <div onClick={() => setShowCreateHubModal(false)} style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0, 0, 0, 0.72)", backdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50 }}>
           <div onClick={(e) => e.stopPropagation()} className="liquid-modal" style={{ backgroundColor: "rgba(24, 26, 34, 0.88)", color: "#f4f5f8", padding: "24px", borderRadius: "18px", width: "410px" }}>
@@ -2586,7 +2717,6 @@ function App() {
         </div>
       )}
 
-      {/* --- MODAL: FULL USER SETTINGS --- */}
       {showUserSettings && (
         <div onClick={closeUserSettings} style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0, 0, 0, 0.78)", backdropFilter: "blur(8px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50 }}>
           <div onClick={(e) => e.stopPropagation()} className="liquid-modal" style={{ backgroundColor: "rgba(20, 22, 28, 0.90)", color: "#f4f5f8", borderRadius: "20px", width: "860px", maxWidth: "96vw", height: "620px", maxHeight: "92vh", display: "flex", overflow: "hidden" }}>
@@ -2836,7 +2966,6 @@ function App() {
         </div>
       )}
 
-      {/* --- MODAL: SERVER SETTINGS & ROLES --- */}
       {showServerSettings && activeHub && (
         <div onClick={() => setShowServerSettings(false)} style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0, 0, 0, 0.78)", backdropFilter: "blur(8px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50 }}>
           <div onClick={(e) => e.stopPropagation()} className="liquid-modal" style={{ backgroundColor: "rgba(20, 22, 28, 0.90)", color: "#f4f5f8", borderRadius: "20px", width: "680px", maxWidth: "95vw", height: "500px", display: "flex", overflow: "hidden" }}>
@@ -2921,7 +3050,6 @@ function App() {
         </div>
       )}
 
-      {/* --- MODAL: EDIT CHANNEL --- */}
       {editingChannel && (
         <div onClick={() => setEditingChannel(null)} style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0, 0, 0, 0.72)", backdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50 }}>
           <div onClick={(e) => e.stopPropagation()} className="liquid-modal" style={{ backgroundColor: "rgba(24, 26, 34, 0.88)", color: "#f4f5f8", padding: "24px", borderRadius: "18px", width: "400px" }}>
@@ -2952,7 +3080,6 @@ function App() {
         </div>
       )}
 
-      {/* --- MODAL: CREATE CHANNEL --- */}
       {createRoomModal.open && (
         <div onClick={() => setCreateRoomModal({ open: false, type: "text" })} style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0, 0, 0, 0.72)", backdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50 }}>
           <div onClick={(e) => e.stopPropagation()} className="liquid-modal" style={{ backgroundColor: "rgba(24, 26, 34, 0.88)", color: "#f4f5f8", padding: "24px", borderRadius: "18px", width: "380px" }}>
@@ -2973,7 +3100,6 @@ function App() {
         </div>
       )}
 
-      {/* --- MODAL: INSPECT MEMBER PROFILE --- */}
       {inspectedMember && (
         <div onClick={() => setInspectedMember(null)} style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0, 0, 0, 0.72)", backdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50 }}>
           <div onClick={(e) => e.stopPropagation()} className="liquid-modal" style={{ backgroundColor: "rgba(18, 20, 26, 0.90)", color: "#f4f5f8", borderRadius: "18px", width: "310px", border: `2px solid ${inspectedMember.theme_accent || "#5865f2"}`, overflow: "hidden" }}>
@@ -3049,4 +3175,28 @@ function App() {
   );
 }
 
-export default App;
+export default function App() {
+  return (
+  <AppRoot
+    hubs={myHubs}
+    activeHub={activeHub}
+    onSelectHub={handleSelectHub}
+    onCreateHub={handleOpenCreateHub}
+    onOpenExplore={() => setExploreOpen(true)}
+    onOpenInvite={() => setInviteOpen(true)}
+    onOpenSettings={() => setSettingsOpen(true)}
+    currentUser={currentUser}
+    channels={channels}
+    onSelectChannel={handleSelectChannel}
+    channelsSlot={channelsNode}
+    chatSlot={chatNode}
+    membersSlot={membersNode}
+    voiceState={voiceState}
+    onToggleMute={handleToggleMute}
+    onToggleDeafen={handleToggleDeafen}
+    onToggleScreenShare={handleToggleScreenShare}
+    onLeaveVoice={handleLeaveVoice}
+    windowControls={window.miscordWindow || null}
+  />
+);
+}
