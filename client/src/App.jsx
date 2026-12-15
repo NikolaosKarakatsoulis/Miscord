@@ -915,6 +915,7 @@ function VoiceWhiteboardModal({ open, onClose, board, onStroke, onNotesChange, o
     </div>
   );
 }
+
 function AppContent() {
   const initialStreamPrefs = getStreamPreferences();
 
@@ -982,7 +983,7 @@ function AppContent() {
   const [pollQuestion, setPollQuestion] = useState("");
   const [pollOptionsText, setPollOptionsText] = useState("Yes, No");
 
-  // Server Settings Modal (Roles, Categories, Sounds, Emojis, AFK)
+  // Server Settings Modal
   const [showServerModal, setShowServerModal] = useState(false);
   const [editServerName, setEditServerName] = useState("");
   const [editServerPrivacy, setEditServerPrivacy] = useState("private");
@@ -1013,7 +1014,7 @@ function AppContent() {
   const [showAddFriendModal, setShowAddFriendModal] = useState(false);
   const [friendUsernameInput, setFriendUsernameInput] = useState("");
 
-  // Create Channel Modal (with VIP Role Lock, Announcement, AFK options)
+  // Create Channel Modal
   const [createRoomModal, setCreateRoomModal] = useState({ open: false, type: "text" });
   const [newRoomName, setNewRoomName] = useState("");
   const [newRoomIsAnnouncement, setNewRoomIsAnnouncement] = useState(false);
@@ -1123,7 +1124,6 @@ function AppContent() {
     activeHub && activeTextRoomObj && activeHub.announcementRooms?.[activeTextRoomObj.id]
   );
 
-  // Apply glassmorphism sliders
   useEffect(() => {
     document.documentElement.style.setProperty("--mc-panel-blur", `${glassBlur}px`);
     document.documentElement.style.setProperty("--mc-panel-alpha", String(glassAlpha));
@@ -1134,7 +1134,6 @@ function AppContent() {
       if (v) setDesktopVersion(v);
     }).catch(() => {});
 
-    // Desktop Global Hotkeys & Auto Game Detection
     const offHotkeys = window.miscordDesktop?.onGlobalHotkey?.(({ action }) => {
       if (action === "toggle-mute") {
         toggleMute();
@@ -1848,7 +1847,6 @@ function AppContent() {
     });
   };
 
-  // Clipboard Paste Image (Ctrl+V / iOS Paste)
   const handlePasteInInput = async (e) => {
     const items = e.clipboardData?.items;
     if (!items) return;
@@ -1865,7 +1863,6 @@ function AppContent() {
     }
   };
 
-  // Voice Note Recorder
   const toggleRecordVoiceNote = async () => {
     if (isRecordingVoiceNote) {
       voiceNoteRecorderRef.current?.stop();
@@ -2342,7 +2339,6 @@ function AppContent() {
   const myProgression = myMeMember?.progression || { xp: 0, level: 1, unlockedBanners: ["default"], equippedBanner: "default", equippedFrame: "none" };
   const myRoleIdInActiveHub = activeHub ? myMeMember?.rolesMap?.[activeHub.id] : null;
 
-  // Filter VIP / Role-locked channels
   const canSeeRoom = (room) => {
     if (!activeHub || isOwnerOfActiveHub) return true;
     const allowed = activeHub.lockedRooms?.[room.id];
@@ -2855,7 +2851,6 @@ function AppContent() {
         </div>
       </div>
 
-      {/* Discreet Search Results Popover */}
       {searchOpen && searchQuery.trim() && (
         <div
           className="miscord-modal"
@@ -3638,7 +3633,6 @@ function AppContent() {
         windowControls={windowControls}
       />
 
-      {/* Voice Live Whiteboard Modal */}
       <VoiceWhiteboardModal
         open={showWhiteboard}
         onClose={() => setShowWhiteboard(false)}
@@ -3663,7 +3657,6 @@ function AppContent() {
         }}
       />
 
-      {/* Message Thread Modal */}
       {activeThreadMsg && (
         <div className="miscord-modal-backdrop" onClick={() => setActiveThreadMsg(null)}>
           <div className="miscord-modal" onClick={(e) => e.stopPropagation()}>
@@ -3736,7 +3729,6 @@ function AppContent() {
         </div>
       )}
 
-      {/* Server Leaderboard Modal */}
       {showLeaderboardModal && activeHub && (
         <div className="miscord-modal-backdrop" onClick={() => setShowLeaderboardModal(false)}>
           <div className="miscord-modal" onClick={(e) => e.stopPropagation()}>
@@ -4138,7 +4130,6 @@ function AppContent() {
         </div>
       )}
 
-      {/* Server Settings Modal: Overview, Roles, Categories, Custom Emojis & Soundboard */}
       {showServerModal && activeHub && (
         <div className="miscord-modal-backdrop" onClick={() => setShowServerModal(false)}>
           <div className="miscord-modal" onClick={(e) => e.stopPropagation()}>
@@ -4217,7 +4208,6 @@ function AppContent() {
                   </select>
                 </div>
 
-                {/* Channel Categories */}
                 <div style={{ borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: 10 }}>
                   <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>Channel Categories</div>
                   <div style={{ display: "flex", gap: 6 }}>
@@ -4249,7 +4239,6 @@ function AppContent() {
                   </div>
                 </div>
 
-                {/* Server Roles */}
                 <div style={{ borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: 10 }}>
                   <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>Server Roles</div>
                   <div style={{ display: "flex", gap: 6 }}>
@@ -4310,7 +4299,6 @@ function AppContent() {
                   </div>
                 </div>
 
-                {/* Custom Soundboard Uploads */}
                 <div style={{ borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: 10 }}>
                   <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>Custom Soundboard Clips (.mp3 / .wav)</div>
                   <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
@@ -4352,7 +4340,6 @@ function AppContent() {
                   </div>
                 </div>
 
-                {/* Custom Server Emojis */}
                 <div style={{ borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: 10 }}>
                   <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>Custom Server Emojis</div>
                   <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
@@ -4474,7 +4461,6 @@ function AppContent() {
         </div>
       )}
 
-      {/* Smart Profile Card Modal (XP, Level, Rare Banners, Mutual Servers, Role Assign) */}
       {inspectedMember && (() => {
         const prog = inspectedMember.progression || { xp: 0, level: 1, equippedBanner: "default" };
         const bannerObj = rareBanners.find((b) => b.id === prog.equippedBanner) || rareBanners[0] || {
@@ -4602,7 +4588,6 @@ function AppContent() {
         );
       })()}
 
-      {/* Miscord User Settings Modal (Profile & Quests/Banners, Voice/Noise Suppression/Clip, Appearance/Glass) */}
       {showUserSettings && (
         <div className="miscord-modal-backdrop" onClick={() => setShowUserSettings(false)}>
           <div className="miscord-modal" onClick={(e) => e.stopPropagation()}>
@@ -4677,7 +4662,6 @@ function AppContent() {
                   placeholder={t.aboutMe}
                 />
 
-                {/* Unlockable Rare Banners & Quests */}
                 <div style={{ borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: 8 }}>
                   <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
                     Rare Profile Banners & Quests
@@ -4729,7 +4713,6 @@ function AppContent() {
                   </div>
                 </div>
 
-                {/* Avatar Frame Selector */}
                 <div>
                   <label style={{ fontSize: 11, color: theme.muted }}>Avatar Glow Frame</label>
                   <select
