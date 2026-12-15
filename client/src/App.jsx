@@ -340,7 +340,6 @@ function triggerDesktopNotification(title, body, icon) {
   } catch {}
 }
 
-// Discord-style Tray Icon: steady subtle ring when in call, bright glowing ring when speaking
 function createDiscordTrayIconDataUrl(isSpeaking = false) {
   try {
     const canvas = document.createElement("canvas");
@@ -349,19 +348,16 @@ function createDiscordTrayIconDataUrl(isSpeaking = false) {
     const ctx = canvas.getContext("2d");
     if (!ctx) return null;
 
-    // Outer ring (subtle green/teal when in call, bright glowing green when speaking)
     ctx.beginPath();
     ctx.arc(8, 8, 7.2, 0, Math.PI * 2);
     ctx.fillStyle = isSpeaking ? "#22c55e" : "#15803d";
     ctx.fill();
 
-    // Inner dark badge
     ctx.beginPath();
     ctx.arc(8, 8, isSpeaking ? 5.1 : 5.6, 0, Math.PI * 2);
     ctx.fillStyle = isSpeaking ? "#1e1b4b" : "#111214";
     ctx.fill();
 
-    // Crisp "M" glyph
     ctx.fillStyle = isSpeaking ? "#ffffff" : "#cbd5e1";
     ctx.font = "bold 8px sans-serif";
     ctx.textAlign = "center";
@@ -419,6 +415,98 @@ function AvatarBadge({ user, size = 30, status, speaking = false }) {
           }}
         />
       )}
+    </div>
+  );
+}
+
+// Remote Screen Share / Camera Viewer with Fullscreen & Theatre Mode (works on PC & iPhone!)
+function RemoteStreamTile({ stream, label, volume = 1, muted = false }) {
+  const videoRef = useRef(null);
+  const [theatreMode, setTheatreMode] = useState(false);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !stream) return;
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
+    }
+    el.play().catch(() => {});
+  }, [stream]);
+
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.volume = Math.min(1, Math.max(0, volume));
+      videoRef.current.muted = muted;
+    }
+  }, [volume, muted]);
+
+  const handleFullscreen = () => {
+    const el = videoRef.current;
+    if (!el) {
+      setTheatreMode((v) => !v);
+      return;
+    }
+    if (el.requestFullscreen) {
+      el.requestFullscreen().catch(() => setTheatreMode((v) => !v));
+    } else if (el.webkitEnterFullscreen) {
+      el.webkitEnterFullscreen();
+    } else {
+      setTheatreMode((v) => !v);
+    }
+  };
+
+  return (
+    <div
+      className="mc-media-tile"
+      style={
+        theatreMode
+          ? {
+              position: "fixed",
+              inset: 0,
+              zIndex: 9999,
+              background: "#000",
+              borderRadius: 0,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }
+          : { position: "relative" }
+      }
+    >
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        style={theatreMode ? { width: "100%", height: "100%", objectFit: "contain" } : undefined}
+      />
+      <span className="mc-media-badge">🖥️ {label}</span>
+      <div
+        style={{
+          position: "absolute",
+          bottom: 8,
+          right: 8,
+          display: "flex",
+          gap: 6,
+          zIndex: 10,
+        }}
+      >
+        <button
+          type="button"
+          className="miscord-btn"
+          style={{ padding: "3px 8px", fontSize: 10.5, background: "rgba(0,0,0,0.72)" }}
+          onClick={() => setTheatreMode((v) => !v)}
+        >
+          {theatreMode ? "Exit Theatre" : "Theatre"}
+        </button>
+        <button
+          type="button"
+          className="miscord-btn primary"
+          style={{ padding: "3px 8px", fontSize: 10.5 }}
+          onClick={handleFullscreen}
+        >
+          Fullscreen
+        </button>
+      </div>
     </div>
   );
 }
@@ -526,9 +614,10 @@ function AppContent() {
 
   const [inspectedMember, setInspectedMember] = useState(null);
 
-  // Voice, User Volume Boost, Soundboard, Screen Share & Camera
+  // Voice, Remote Video/Screen Streams, User Volume Boost, Soundboard, Screen Share & Camera
   const [activeVoiceKey, setActiveVoiceKey] = useState(null);
   const [voiceParticipants, setVoiceParticipants] = useState([]);
+  const [remoteVideoStreams, setRemoteVideoStreams] = useState({}); // { [socketId]: MediaStream }
   const [userVolumes, setUserVolumes] = useState({});
   const [showSoundboard, setShowSoundboard] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -545,7 +634,7 @@ function AppContent() {
   const screenPreviewRef = useRef(null);
   const cameraPreviewRef = useRef(null);
   const peersRef = useRef({});
-  const audioGainNodesRef = useRef({});
+  const videoSendersRef = useRef({}); // { [socketId]: RTCRtpSender[] }
   const activeVoiceKeyRef = useRef(null);
   const currentRoomKeyRef = useRef(null);
   const typingTimeoutRef = useRef(null);
@@ -597,7 +686,6 @@ function AppContent() {
     return () => offUpdater?.();
   }, [activeLang]);
 
-  // Live Mic Level Monitor when Settings -> Voice & Video is open (even if not in a voice call!)
   useEffect(() => {
     let timer = null;
     let ctx = null;
@@ -654,7 +742,6 @@ function AppContent() {
     };
   }, [showUserSettings, settingsTab, selectedMicId]);
 
-  // Push-to-Talk Key Listener + Key Binding Capture
   useEffect(() => {
     const onKeyDown = (e) => {
       if (capturingPttKey) {
@@ -716,6 +803,43 @@ function AppContent() {
       setAudioOutputs(devices.filter((d) => d.kind === "audiooutput"));
       setVideoInputs(devices.filter((d) => d.kind === "videoinput"));
     } catch {}
+  };
+
+  // Helper: Renegotiate WebRTC connection when Screen Share or Camera starts/stops mid-call
+  const renegotiatePeer = async (targetSocketId, pc) => {
+    try {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      socket.emit("voice_offer", { to: targetSocketId, offer });
+    } catch {}
+  };
+
+  const syncOutboundMediaTracksToPeers = async () => {
+    const activeMediaStream = screenStreamRef.current || cameraStreamRef.current;
+    const entries = Object.entries(peersRef.current);
+
+    for (const [targetSocketId, pc] of entries) {
+      const prevSenders = videoSendersRef.current[targetSocketId] || [];
+      prevSenders.forEach((sender) => {
+        try {
+          pc.removeTrack(sender);
+        } catch {}
+      });
+      videoSendersRef.current[targetSocketId] = [];
+
+      if (activeMediaStream) {
+        const added = [];
+        activeMediaStream.getTracks().forEach((track) => {
+          try {
+            const sender = pc.addTrack(track, activeMediaStream);
+            added.push(sender);
+          } catch {}
+        });
+        videoSendersRef.current[targetSocketId] = added;
+      }
+
+      await renegotiatePeer(targetSocketId, pc);
+    }
   };
 
   useEffect(() => {
@@ -808,6 +932,16 @@ function AppContent() {
         });
       }
 
+      // If we are already sharing screen or camera when a new peer joins, attach those tracks too!
+      const activeMediaStream = screenStreamRef.current || cameraStreamRef.current;
+      if (activeMediaStream) {
+        const added = [];
+        activeMediaStream.getTracks().forEach((track) => {
+          added.push(pc.addTrack(track, activeMediaStream));
+        });
+        videoSendersRef.current[targetSocketId] = added;
+      }
+
       pc.onicecandidate = (event) => {
         if (event.candidate) {
           socket.emit("voice_ice", { to: targetSocketId, candidate: event.candidate });
@@ -815,17 +949,35 @@ function AppContent() {
       };
 
       pc.ontrack = (event) => {
-        let audioEl = document.getElementById(`audio-${targetSocketId}`);
-        if (!audioEl) {
-          audioEl = document.createElement("audio");
-          audioEl.id = `audio-${targetSocketId}`;
-          audioEl.autoplay = true;
-          document.body.appendChild(audioEl);
-        }
-        audioEl.srcObject = event.streams[0];
-        const savedSpeaker = localStorage.getItem("mc_speaker_id");
-        if (savedSpeaker && typeof audioEl.setSinkId === "function") {
-          audioEl.setSinkId(savedSpeaker).catch(() => {});
+        const incomingStream = event.streams?.[0] || new MediaStream([event.track]);
+
+        if (event.track.kind === "video") {
+          setRemoteVideoStreams((prev) => ({
+            ...prev,
+            [targetSocketId]: new MediaStream(incomingStream.getTracks()),
+          }));
+          setStageMinimized(false);
+
+          event.track.onended = () => {
+            setRemoteVideoStreams((prev) => {
+              const copy = { ...prev };
+              delete copy[targetSocketId];
+              return copy;
+            });
+          };
+        } else if (event.track.kind === "audio") {
+          let audioEl = document.getElementById(`audio-${targetSocketId}-${event.track.id}`);
+          if (!audioEl) {
+            audioEl = document.createElement("audio");
+            audioEl.id = `audio-${targetSocketId}-${event.track.id}`;
+            audioEl.autoplay = true;
+            document.body.appendChild(audioEl);
+          }
+          audioEl.srcObject = incomingStream;
+          const savedSpeaker = localStorage.getItem("mc_speaker_id");
+          if (savedSpeaker && typeof audioEl.setSinkId === "function") {
+            audioEl.setSinkId(savedSpeaker).catch(() => {});
+          }
         }
       };
 
@@ -844,6 +996,17 @@ function AppContent() {
     const onVoiceParticipants = (list) => {
       const safeList = Array.isArray(list) ? list : [];
       setVoiceParticipants(safeList);
+      const activeIds = new Set(safeList.map((p) => p.socketId));
+
+      // Clean up streams from disconnected participants
+      setRemoteVideoStreams((prev) => {
+        const next = {};
+        Object.keys(prev).forEach((sid) => {
+          if (activeIds.has(sid)) next[sid] = prev[sid];
+        });
+        return next;
+      });
+
       safeList.forEach((p) => {
         if (p.socketId && p.socketId !== socket.id && activeVoiceKeyRef.current) {
           createPeer(p.socketId, true);
@@ -1203,7 +1366,6 @@ function AppContent() {
       const idleRingIcon = createDiscordTrayIconDataUrl(false);
       const speakingGlowIcon = createDiscordTrayIconDataUrl(true);
 
-      // Immediately show Discord-style steady ring in System Tray upon joining call
       window.miscordDesktop?.setVoiceSpeaking?.({
         inCall: true,
         speaking: false,
@@ -1260,6 +1422,8 @@ function AppContent() {
     localStreamRef.current = null;
     Object.values(peersRef.current).forEach((pc) => pc.close());
     peersRef.current = {};
+    videoSendersRef.current = {};
+    setRemoteVideoStreams({});
     document.querySelectorAll("audio[id^='audio-']").forEach((el) => el.remove());
     activeVoiceKeyRef.current = null;
     setActiveVoiceKey(null);
@@ -1302,10 +1466,9 @@ function AppContent() {
 
   const setParticipantVolume = (socketId, pct) => {
     setUserVolumes((prev) => ({ ...prev, [socketId]: pct }));
-    const audioEl = document.getElementById(`audio-${socketId}`);
-    if (audioEl) {
+    document.querySelectorAll(`audio[id^='audio-${socketId}']`).forEach((audioEl) => {
       audioEl.volume = Math.min(1, pct / 100);
-    }
+    });
   };
 
   const toggleMute = () => {
@@ -1334,6 +1497,7 @@ function AppContent() {
       screenStreamRef.current?.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
       setIsSharingScreen(false);
+      await syncOutboundMediaTracksToPeers();
       return;
     }
     try {
@@ -1346,9 +1510,12 @@ function AppContent() {
       screenStreamRef.current = stream;
       setIsSharingScreen(true);
       setStageMinimized(false);
-      stream.getVideoTracks()[0]?.addEventListener("ended", () => {
+      await syncOutboundMediaTracksToPeers();
+
+      stream.getVideoTracks()[0]?.addEventListener("ended", async () => {
         screenStreamRef.current = null;
         setIsSharingScreen(false);
+        await syncOutboundMediaTracksToPeers();
       });
     } catch {}
   };
@@ -1359,6 +1526,7 @@ function AppContent() {
       cameraStreamRef.current?.getTracks().forEach((t) => t.stop());
       cameraStreamRef.current = null;
       setIsCameraOn(false);
+      await syncOutboundMediaTracksToPeers();
       return;
     }
     try {
@@ -1367,6 +1535,7 @@ function AppContent() {
       cameraStreamRef.current = stream;
       setIsCameraOn(true);
       setStageMinimized(false);
+      await syncOutboundMediaTracksToPeers();
     } catch {
       showToast(activeLang === "el" ? "Δεν βρέθηκε κάμερα." : "Could not access camera.");
     }
@@ -1379,12 +1548,13 @@ function AppContent() {
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          height: "100vh",
+          height: "100dvh",
           background: "#08090d",
           color: "#f4f5f8",
+          padding: 16,
         }}
       >
-        <form onSubmit={handleAuthSubmit} className="miscord-modal" style={{ width: 380 }}>
+        <form onSubmit={handleAuthSubmit} className="miscord-modal" style={{ width: "100%", maxWidth: 380 }}>
           <h1 style={{ fontSize: 22, fontWeight: 700, textAlign: "center", margin: 0 }}>
             {authMode === "login" ? "Sign in to Miscord" : "Create account"}
           </h1>
@@ -1467,11 +1637,16 @@ function AppContent() {
     }
   };
 
-  const windowControls = {
-    onMinimize: () => sendWindowAction("minimize"),
-    onMaximize: () => sendWindowAction("maximize"),
-    onClose: () => sendWindowAction("close"),
-  };
+  const windowControls = window.miscordDesktop?.isDesktop
+    ? {
+        onMinimize: () => sendWindowAction("minimize"),
+        onMaximize: () => sendWindowAction("maximize"),
+        onClose: () => sendWindowAction("close"),
+      }
+    : null;
+
+  const remoteStreamEntries = Object.entries(remoteVideoStreams);
+  const hasAnyActiveStage = isSharingScreen || isCameraOn || remoteStreamEntries.length > 0;
 
   const channelsNode = (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -1761,7 +1936,7 @@ function AppContent() {
           gap: 8,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
           {activeHub?.icon_url && !activeDmUser ? (
             <img
               src={activeHub.icon_url}
@@ -1769,11 +1944,11 @@ function AppContent() {
               style={{ width: 22, height: 22, borderRadius: 6, objectFit: "cover" }}
             />
           ) : null}
-          <span style={{ fontSize: 13, fontWeight: 700 }}>
+          <span style={{ fontSize: 13, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
             {activeDmUser ? activeDmUser.username : activeHub ? `# ${activeRoomName || activeHub.name}` : t.welcomeTitle}
           </span>
         </div>
-        <div style={{ display: "flex", gap: 6 }}>
+        <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
           <button type="button" className="miscord-btn" onClick={() => setShowPollModal(true)}>
             Poll
           </button>
@@ -1787,7 +1962,7 @@ function AppContent() {
                 className={`miscord-btn ${isActiveHubMuted ? "danger" : ""}`}
                 onClick={toggleMuteActiveHub}
               >
-                {isActiveHubMuted ? t.unmuteServer : t.muteServer}
+                {isActiveHubMuted ? "Unmute" : "Mute"}
               </button>
               <button
                 type="button"
@@ -1808,13 +1983,15 @@ function AppContent() {
         </div>
       </div>
 
-      {/* Live Screen Share & Camera Preview Window */}
-      {(isSharingScreen || isCameraOn) && (
+      {/* Live Screen Share & Camera Stage (Local + Remote Streams with Theatre & Fullscreen) */}
+      {hasAnyActiveStage && (
         <div className="mc-media-stage">
           <div className="mc-media-stage-header">
             <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#ef4444" }} />
-              {isSharingScreen
+              {remoteStreamEntries.length > 0
+                ? `Live Stream (${remoteStreamEntries.length + (isSharingScreen || isCameraOn ? 1 : 0)} active)`
+                : isSharingScreen
                 ? `Live Screen Share (${streamRes} @ ${streamFps} FPS)`
                 : "Live Camera Preview"}
             </span>
@@ -1825,7 +2002,7 @@ function AppContent() {
                 style={{ padding: "2px 8px", fontSize: 11 }}
                 onClick={() => setStageMinimized((v) => !v)}
               >
-                {stageMinimized ? "Expand Preview" : "Minimize"}
+                {stageMinimized ? "Expand Stream" : "Minimize"}
               </button>
               {isSharingScreen && (
                 <button
@@ -1852,12 +2029,27 @@ function AppContent() {
 
           {!stageMinimized && (
             <div className="mc-media-grid">
+              {remoteStreamEntries.map(([peerSocketId, stream]) => {
+                const peerInfo = voiceParticipants.find((p) => p.socketId === peerSocketId);
+                const vol = (userVolumes[peerSocketId] ?? 100) / 100;
+                return (
+                  <RemoteStreamTile
+                    key={peerSocketId}
+                    stream={stream}
+                    label={`${peerInfo?.username || "Friend"}'s Screen`}
+                    volume={vol}
+                    muted={isDeafened}
+                  />
+                );
+              })}
+
               {isSharingScreen && (
                 <div className="mc-media-tile">
                   <video ref={screenPreviewRef} autoPlay muted playsInline />
                   <span className="mc-media-badge">Your Screen ({streamRes} {streamFps}fps)</span>
                 </div>
               )}
+
               {isCameraOn && (
                 <div className="mc-media-tile">
                   <video ref={cameraPreviewRef} autoPlay muted playsInline />
@@ -2884,7 +3076,6 @@ function AppContent() {
         </div>
       )}
 
-      {/* Comprehensive Miscord Settings Modal with Live Mic Bar */}
       {showUserSettings && (
         <div className="miscord-modal-backdrop" onClick={() => { setCapturingPttKey(false); setShowUserSettings(false); }}>
           <div className="miscord-modal" onClick={(e) => e.stopPropagation()}>

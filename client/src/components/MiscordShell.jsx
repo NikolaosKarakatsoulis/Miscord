@@ -51,12 +51,21 @@ export default function MiscordShell({
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [showRawJson, setShowRawJson] = useState(false);
-  const [mobileTab, setMobileTab] = useState("chat"); // "channels" | "chat" | "members"
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth <= 860 : false
+  );
+  const [mobileTab, setMobileTab] = useState("channels"); // "channels" | "chat" | "members"
 
   const [srvName, setSrvName] = useState("");
   const [srvIcon, setSrvIcon] = useState("");
   const [srvBanner, setSrvBanner] = useState("");
   const [srvPrivacy, setSrvPrivacy] = useState("private");
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth <= 860);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   useEffect(() => {
     setUiStore(loadUiStore(userId));
@@ -138,6 +147,8 @@ export default function MiscordShell({
   };
 
   const hasUnreadDms = unreadRoomKeys.some((k) => String(k).startsWith("dm:"));
+  const isElectronDesktop =
+    typeof window !== "undefined" && Boolean(window.miscordDesktop?.isDesktop);
 
   const workspaceClass =
     activeUi.layoutMode === "focus"
@@ -146,6 +157,172 @@ export default function MiscordShell({
       ? "mc-workspace mode-stage"
       : "mc-workspace";
 
+  // =========================================================
+  // DEDICATED IPHONE / MOBILE VIEW
+  // =========================================================
+  if (isMobile) {
+    return (
+      <div className="mc-root mc-iphone-app">
+        <header className="mc-mobile-header">
+          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+            {mobileTab !== "channels" ? (
+              <button
+                type="button"
+                className="mc-mobile-back-btn"
+                onClick={() => setMobileTab("channels")}
+                aria-label="Back to channels"
+              >
+                ←
+              </button>
+            ) : null}
+            <span className="mc-mobile-header-title">
+              {activeHub ? activeHub.name : "Direct Messages"}
+            </span>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            {onOpenExplore ? (
+              <button type="button" className="ghost-btn mc-mobile-pill" onClick={onOpenExplore}>
+                Explore
+              </button>
+            ) : null}
+            {onOpenInvite ? (
+              <button type="button" className="ghost-btn mc-mobile-pill" onClick={onOpenInvite}>
+                Invite
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="mc-user-chip"
+              onClick={() => onOpenSettings?.()}
+              title="Settings"
+            >
+              {currentUser?.avatar_url ? (
+                <img
+                  src={currentUser.avatar_url}
+                  alt={currentUser.username || "User"}
+                  className="mc-user-avatar"
+                />
+              ) : (
+                <span
+                  className="mc-user-avatar"
+                  style={{ backgroundColor: currentUser?.avatar_color || "#5865f2" }}
+                >
+                  {getInitials(currentUser?.username || "User")}
+                </span>
+              )}
+            </button>
+          </div>
+        </header>
+
+        <main className="mc-mobile-body">
+          {mobileTab === "channels" && (
+            <div className="mc-mobile-hub-split">
+              {/* Left Vertical Server Rail (Large Touch Targets for Thumb) */}
+              <nav className="mc-mobile-server-rail" aria-label="Servers">
+                <button
+                  type="button"
+                  className={`mc-mobile-srv-icon ${!activeHubId ? "active" : ""}`}
+                  onClick={() => onSelectHub?.(null)}
+                  title="Direct Messages"
+                >
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                  </svg>
+                  {hasUnreadDms && <span className="mc-unread-dot" />}
+                </button>
+
+                <div className="mc-mobile-rail-sep" />
+
+                {hubs.map((hub) => {
+                  const isActive = hub.id === activeHubId;
+                  const hasUnread = unreadRoomKeys.some((k) => String(k).startsWith(`${hub.id}:`));
+                  return (
+                    <button
+                      key={hub.id}
+                      type="button"
+                      className={`mc-mobile-srv-icon ${isActive ? "active" : ""}`}
+                      onClick={() => onSelectHub?.(hub.id)}
+                      title={hub.name}
+                    >
+                      {hub.icon_url ? (
+                        <img src={hub.icon_url} alt={hub.name} />
+                      ) : (
+                        getInitials(hub.name)
+                      )}
+                      {hasUnread && !isActive && <span className="mc-unread-dot" />}
+                    </button>
+                  );
+                })}
+
+                {onCreateHub ? (
+                  <button
+                    type="button"
+                    className="mc-mobile-srv-icon add"
+                    onClick={onCreateHub}
+                    title="Create Server"
+                  >
+                    +
+                  </button>
+                ) : null}
+              </nav>
+
+              {/* Right Channel List */}
+              <div
+                className="mc-panel mc-mobile-channel-pane"
+                onClick={(e) => {
+                  if (e.target.closest("button")) {
+                    setMobileTab("chat");
+                  }
+                }}
+              >
+                {channelsSlot}
+              </div>
+            </div>
+          )}
+
+          {mobileTab === "chat" && (
+            <section className="mc-panel mc-mobile-full-pane" style={{ padding: 0, overflow: "hidden" }}>
+              {chatSlot}
+            </section>
+          )}
+
+          {mobileTab === "members" && (
+            <aside className="mc-panel mc-mobile-full-pane">{membersSlot}</aside>
+          )}
+        </main>
+
+        <nav className="mc-mobile-nav" aria-label="Mobile Navigation">
+          <button
+            type="button"
+            className={`mc-mobile-nav-btn ${mobileTab === "channels" ? "active" : ""}`}
+            onClick={() => setMobileTab("channels")}
+          >
+            <span>Servers & Channels</span>
+            {unreadRoomKeys.length > 0 && <span className="mc-mobile-dot" />}
+          </button>
+          <button
+            type="button"
+            className={`mc-mobile-nav-btn ${mobileTab === "chat" ? "active" : ""}`}
+            onClick={() => setMobileTab("chat")}
+          >
+            <span>Chat & Call</span>
+          </button>
+          <button
+            type="button"
+            className={`mc-mobile-nav-btn ${mobileTab === "members" ? "active" : ""}`}
+            onClick={() => setMobileTab("members")}
+          >
+            <span>Members</span>
+          </button>
+        </nav>
+      </div>
+    );
+  }
+
+  // =========================================================
+  // DESKTOP VIEW (Windows / macOS)
+  // =========================================================
   return (
     <div className={`mc-root ${showRawJson ? "mc-show-json" : ""}`}>
       <header className="mc-topbar">
@@ -172,10 +349,7 @@ export default function MiscordShell({
                 type="button"
                 className={`mc-dm-btn ${!activeHubId ? "active" : ""}`}
                 title="Direct Messages & Friends"
-                onClick={() => {
-                  onSelectHub?.(null);
-                  setMobileTab("channels");
-                }}
+                onClick={() => onSelectHub?.(null)}
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
@@ -195,10 +369,7 @@ export default function MiscordShell({
                     type="button"
                     className={`mc-srv-btn ${isActive ? "active" : ""}`}
                     title={hub.name || "Server"}
-                    onClick={() => {
-                      onSelectHub?.(hub.id);
-                      setMobileTab("channels");
-                    }}
+                    onClick={() => onSelectHub?.(hub.id)}
                   >
                     {hub.icon_url ? (
                       <img src={hub.icon_url} alt={hub.name || "Server"} />
@@ -262,7 +433,7 @@ export default function MiscordShell({
             <span className="mc-btn-sub">Server UI</span>
           </button>
 
-          {windowControls ? (
+          {isElectronDesktop && windowControls ? (
             <div className="no-drag mc-win-controls">
               <button
                 type="button"
@@ -303,53 +474,15 @@ export default function MiscordShell({
         </div>
       </header>
 
-      <main className={`${workspaceClass} mc-mobile-view-${mobileTab}`}>
-        <aside
-          className={`mc-panel no-drag mc-col-channels ${mobileTab === "channels" ? "mc-mobile-active" : ""}`}
-          onClick={(e) => {
-            if (e.target.closest("button")) setMobileTab("chat");
-          }}
-        >
-          {channelsSlot}
-        </aside>
-        <section
-          className={`mc-panel no-drag mc-col-chat ${mobileTab === "chat" ? "mc-mobile-active" : ""}`}
-          style={{ padding: 0, overflow: "hidden" }}
-        >
+      <main className={workspaceClass}>
+        <aside className="mc-panel no-drag mc-col-channels">{channelsSlot}</aside>
+        <section className="mc-panel no-drag mc-col-chat" style={{ padding: 0, overflow: "hidden" }}>
           {chatSlot}
         </section>
         {activeUi.layoutMode !== "focus" ? (
-          <aside className={`mc-panel no-drag mc-col-members ${mobileTab === "members" ? "mc-mobile-active" : ""}`}>
-            {membersSlot}
-          </aside>
+          <aside className="mc-panel no-drag mc-col-members">{membersSlot}</aside>
         ) : null}
       </main>
-
-      {/* iPhone / Mobile Bottom Navigation Bar */}
-      <nav className="mc-mobile-nav no-drag" aria-label="Mobile Navigation">
-        <button
-          type="button"
-          className={`mc-mobile-nav-btn ${mobileTab === "channels" ? "active" : ""}`}
-          onClick={() => setMobileTab("channels")}
-        >
-          <span>Channels</span>
-          {unreadRoomKeys.length > 0 && <span className="mc-mobile-dot" />}
-        </button>
-        <button
-          type="button"
-          className={`mc-mobile-nav-btn ${mobileTab === "chat" ? "active" : ""}`}
-          onClick={() => setMobileTab("chat")}
-        >
-          <span>Chat</span>
-        </button>
-        <button
-          type="button"
-          className={`mc-mobile-nav-btn ${mobileTab === "members" ? "active" : ""}`}
-          onClick={() => setMobileTab("members")}
-        >
-          <span>Members</span>
-        </button>
-      </nav>
 
       {customizeOpen && activeHub ? (
         <div className="mc-server-identity-card no-drag">
