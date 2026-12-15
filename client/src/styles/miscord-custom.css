@@ -40,9 +40,27 @@
 }
 
 .mc-topbar .no-drag,
+.mc-topbar button,
+.mc-win-controls,
+.mc-win-btn,
 .mc-workspace.no-drag,
 .mc-panel.no-drag {
-  -webkit-app-region: no-drag;
+  -webkit-app-region: no-drag !important;
+}
+
+.mc-win-btn {
+  min-width: 30px;
+  height: 28px;
+  padding: 0 8px;
+  display: inline-grid;
+  place-items: center;
+  font-size: 12px;
+}
+
+.mc-win-close:hover {
+  background: rgba(239, 68, 68, 0.85) !important;
+  border-color: rgba(248, 113, 113, 0.9) !important;
+  color: #ffffff !important;
 }
 
 .mc-top-dock-wrap { display: flex; min-width: 0; }
@@ -163,6 +181,50 @@
   backdrop-filter: blur(24px);
 }
 
+.mc-server-identity-card {
+  position: fixed;
+  top: 64px;
+  right: 382px;
+  width: 280px;
+  z-index: 120;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  background: rgba(14, 16, 23, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  backdrop-filter: blur(24px);
+}
+
+.mc-drawer select,
+.mc-drawer input,
+.miscord-modal select,
+.miscord-input {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background-color: #14161f !important;
+  color: #f4f5f8 !important;
+  color-scheme: dark;
+  font-size: 13px;
+  outline: none;
+}
+
+.mc-drawer select option,
+.miscord-modal select option,
+select option {
+  background-color: #14161f !important;
+  color: #f4f5f8 !important;
+}
+
+.mc-root:not(.mc-show-json) .mc-drawer textarea {
+  display: none !important;
+}
+
 .miscord-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -186,17 +248,6 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-.miscord-input {
-  width: 100%;
-  padding: 9px 12px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  background: rgba(255, 255, 255, 0.06);
-  color: #f4f5f8;
-  font-size: 13px;
-  outline: none;
 }
 
 .mc-user-chip {

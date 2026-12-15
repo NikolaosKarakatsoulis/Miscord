@@ -12,6 +12,24 @@ body {
   overflow: hidden;
 }
 
+select,
+.miscord-input select {
+  background-color: #14161f !important;
+  color: #f4f5f8 !important;
+  color-scheme: dark;
+}
+
+select option {
+  background-color: #14161f !important;
+  color: #f4f5f8 !important;
+}
+
+select option:checked,
+select option:hover {
+  background-color: #5865f2 !important;
+  color: #ffffff !important;
+}
+
 .liquid-panel {
   backdrop-filter: blur(28px) saturate(185%);
   -webkit-backdrop-filter: blur(28px) saturate(185%);
@@ -73,4 +91,4 @@ body {
 ::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.14);
   border-radius: 999px;
-}
+} 

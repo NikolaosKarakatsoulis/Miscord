@@ -18,6 +18,15 @@ function getInitials(name = "") {
     .join("");
 }
 
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function MiscordShell({
   hubs = [],
   activeHub = null,
@@ -27,6 +36,7 @@ export default function MiscordShell({
   onOpenInvite,
   onOpenCustomize,
   onOpenSettings,
+  onUpdateHub,
   currentUser = { username: "User" },
   channelsSlot,
   chatSlot,
@@ -39,10 +49,25 @@ export default function MiscordShell({
   const [uiStore, setUiStore] = useState(() => loadUiStore(userId));
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [showRawJson, setShowRawJson] = useState(false);
+
+  const [srvName, setSrvName] = useState("");
+  const [srvIcon, setSrvIcon] = useState("");
+  const [srvBanner, setSrvBanner] = useState("");
+  const [srvPrivacy, setSrvPrivacy] = useState("private");
 
   useEffect(() => {
     setUiStore(loadUiStore(userId));
   }, [userId]);
+
+  useEffect(() => {
+    if (activeHub) {
+      setSrvName(activeHub.name || "");
+      setSrvIcon(activeHub.icon_url || "");
+      setSrvBanner(activeHub.banner_url || "");
+      setSrvPrivacy(activeHub.privacy || "private");
+    }
+  }, [activeHub?.id, activeHub?.name, activeHub?.icon_url, activeHub?.banner_url, activeHub?.privacy]);
 
   const activeHubId = activeHub?.id || null;
   const activeUi = resolveHubConfig(uiStore, activeHubId);
@@ -99,6 +124,17 @@ export default function MiscordShell({
     });
   };
 
+  const handleSaveServerIdentity = () => {
+    if (!activeHub || !onUpdateHub) return;
+    onUpdateHub({
+      hubId: activeHub.id,
+      name: srvName.trim() || activeHub.name,
+      icon_url: srvIcon.trim(),
+      banner_url: srvBanner.trim(),
+      privacy: srvPrivacy,
+    });
+  };
+
   const workspaceClass =
     activeUi.layoutMode === "focus"
       ? "mc-workspace mode-focus"
@@ -107,7 +143,7 @@ export default function MiscordShell({
       : "mc-workspace";
 
   return (
-    <div className="mc-root">
+    <div className={`mc-root ${showRawJson ? "mc-show-json" : ""}`}>
       <header className="mc-topbar">
         <div className="no-drag" style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <span style={{ fontWeight: 700, fontSize: 13 }}>Miscord</span>
@@ -164,7 +200,7 @@ export default function MiscordShell({
           </nav>
         </div>
 
-        <div className="no-drag" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <div className="no-drag" style={{ display: "flex", alignItems: "center", gap: 8, position: "relative", zIndex: 60 }}>
           <button
             type="button"
             className="mc-user-chip"
@@ -204,14 +240,29 @@ export default function MiscordShell({
           </button>
 
           {windowControls ? (
-            <div style={{ display: "flex", gap: 4, marginLeft: 2 }}>
-              <button type="button" className="ghost-btn" onClick={windowControls.onMinimize}>
+            <div className="no-drag mc-win-controls" style={{ display: "flex", gap: 4, marginLeft: 2 }}>
+              <button
+                type="button"
+                className="ghost-btn mc-win-btn"
+                title="Minimize"
+                onClick={() => windowControls.onMinimize?.()}
+              >
                 —
               </button>
-              <button type="button" className="ghost-btn" onClick={windowControls.onMaximize}>
+              <button
+                type="button"
+                className="ghost-btn mc-win-btn"
+                title="Maximize"
+                onClick={() => windowControls.onMaximize?.()}
+              >
                 □
               </button>
-              <button type="button" className="ghost-btn" onClick={windowControls.onClose}>
+              <button
+                type="button"
+                className="ghost-btn mc-win-btn mc-win-close"
+                title="Close"
+                onClick={() => windowControls.onClose?.()}
+              >
                 ✕
               </button>
             </div>
@@ -228,6 +279,91 @@ export default function MiscordShell({
           <aside className="mc-panel no-drag">{membersSlot}</aside>
         ) : null}
       </main>
+
+      {customizeOpen && activeHub ? (
+        <div className="mc-server-identity-card no-drag">
+          <div style={{ fontSize: 12, fontWeight: 700 }}>Server Identity & Icon</div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            {srvIcon ? (
+              <img
+                src={srvIcon}
+                alt={srvName}
+                style={{ width: 42, height: 42, borderRadius: 10, objectFit: "cover", flexShrink: 0 }}
+              />
+            ) : (
+              <div
+                style={{
+                  width: 42,
+                  height: 42,
+                  borderRadius: 10,
+                  background: "#5865f2",
+                  display: "grid",
+                  placeItems: "center",
+                  fontWeight: 700,
+                  flexShrink: 0,
+                }}
+              >
+                {getInitials(srvName || "S")}
+              </div>
+            )}
+            <label className="miscord-btn" style={{ cursor: "pointer" }}>
+              Upload Icon
+              <input
+                type="file"
+                accept="image/*"
+                style={{ display: "none" }}
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (f) setSrvIcon(await fileToDataUrl(f));
+                }}
+              />
+            </label>
+          </div>
+          <input
+            className="miscord-input"
+            value={srvName}
+            onChange={(e) => setSrvName(e.target.value)}
+            placeholder="Server Name"
+          />
+          <input
+            className="miscord-input"
+            value={srvIcon}
+            onChange={(e) => setSrvIcon(e.target.value)}
+            placeholder="Server Icon URL (https://...)"
+          />
+          <input
+            className="miscord-input"
+            value={srvBanner}
+            onChange={(e) => setSrvBanner(e.target.value)}
+            placeholder="Server Banner URL (optional)"
+          />
+          <select
+            className="miscord-input"
+            value={srvPrivacy}
+            onChange={(e) => setSrvPrivacy(e.target.value)}
+          >
+            <option value="private">Private</option>
+            <option value="request">Request to Join</option>
+            <option value="public">Public</option>
+          </select>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
+            <button
+              type="button"
+              className="miscord-btn"
+              onClick={() => setShowRawJson((v) => !v)}
+            >
+              {showRawJson ? "Hide JSON" : "Advanced JSON"}
+            </button>
+            <button
+              type="button"
+              className="miscord-btn primary"
+              onClick={handleSaveServerIdentity}
+            >
+              Apply Server
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       <CustomizeDrawer
         open={customizeOpen}

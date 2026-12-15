@@ -15,34 +15,70 @@ const TRANSLATIONS = {
     directMessages: "FRIENDS & DMs",
     createServer: "Create a Server",
     serverName: "SERVER NAME",
+    serverSettings: "Server Settings",
+    serverDescription: "Server description / MOTD",
     cancel: "Cancel",
     create: "Create",
+    close: "Close",
     saveChanges: "Save Changes",
     userSettings: "User Settings",
+    profileCreated: "Profile created:",
+    joined: "Joined:",
+    languageLabel: "Language",
+    themeLabel: "App Theme",
+    statusLabel: "Online Status",
+    customStatusPlaceholder: "Set a custom status...",
+    soundEffects: "Notification & UI sounds",
+    compactMessages: "Compact message layout",
     logOut: "Log Out",
     online: "ONLINE",
     offline: "OFFLINE",
     messagePlaceholder: "Message ",
     aboutMe: "ABOUT ME",
     addFriend: "Add Friend",
+    uploadAvatar: "Upload Avatar",
+    uploadServerIcon: "Upload Server Icon",
+    deleteServer: "Delete Server",
+    leaveServer: "Leave Server",
+    privacyPrivate: "Private",
+    privacyRequest: "Request to Join",
+    privacyPublic: "Public",
   },
   el: {
     welcomeTitle: "Καλώς ήρθες στο Miscord",
-    textChannels: "TEXT CHANNELS",
-    voiceChannels: "VOICE CHANNELS",
+    textChannels: "ΚΑΝΑΛΙΑ ΚΕΙΜΕΝΟΥ",
+    voiceChannels: "ΚΑΝΑΛΙΑ ΦΩΝΗΣ",
     directMessages: "ΦΙΛΟΙ & DMs",
     createServer: "Δημιουργία Server",
     serverName: "ΟΝΟΜΑ SERVER",
+    serverSettings: "Ρυθμίσεις Server",
+    serverDescription: "Περιγραφή server",
     cancel: "Ακύρωση",
     create: "Δημιουργία",
+    close: "Κλείσιμο",
     saveChanges: "Αποθήκευση",
     userSettings: "Ρυθμίσεις Χρήστη",
+    profileCreated: "Δημιουργία προφίλ:",
+    joined: "Μέλος από:",
+    languageLabel: "Γλώσσα",
+    themeLabel: "Θέμα Εφαρμογής",
+    statusLabel: "Κατάσταση",
+    customStatusPlaceholder: "Προσαρμοσμένη κατάσταση...",
+    soundEffects: "Ήχοι ειδοποιήσεων",
+    compactMessages: "Συμπαγής προβολή μηνυμάτων",
     logOut: "Αποσύνδεση",
     online: "ONLINE",
     offline: "OFFLINE",
     messagePlaceholder: "Μήνυμα στο ",
     aboutMe: "ΣΧΕΤΙΚΑ ΜΕ ΕΜΕΝΑ",
     addFriend: "Προσθήκη Φίλου",
+    uploadAvatar: "Ανέβασμα Avatar",
+    uploadServerIcon: "Ανέβασμα Εικόνας Server",
+    deleteServer: "Διαγραφή Server",
+    leaveServer: "Αποχώρηση",
+    privacyPrivate: "Ιδιωτικός",
+    privacyRequest: "Με Αίτημα",
+    privacyPublic: "Δημόσιος",
   },
 };
 
@@ -72,12 +108,13 @@ function safeJsonParse(raw, fallback = null) {
   }
 }
 
-function formatCreatedDate(user) {
+function formatCreatedDate(user, lang = "en") {
   const raw = user?.created_at || user?.createdAt || user?.joined_at;
-  if (!raw) return "Unknown";
+  if (!raw) return lang === "el" ? "Άγνωστο" : "Unknown";
   const dt = new Date(raw);
   if (Number.isNaN(dt.getTime())) return String(raw);
-  return dt.toLocaleDateString("el-GR", { day: "2-digit", month: "short", year: "numeric" });
+  const locale = lang === "el" ? "el-GR" : "en-US";
+  return dt.toLocaleDateString(locale, { day: "2-digit", month: "short", year: "numeric" });
 }
 
 function fileToDataUrl(file) {
@@ -167,6 +204,8 @@ function AppContent() {
   const [editServerName, setEditServerName] = useState("");
   const [editServerPrivacy, setEditServerPrivacy] = useState("private");
   const [editServerIcon, setEditServerIcon] = useState("");
+  const [editServerDescription, setEditServerDescription] = useState("");
+  const [editServerColor, setEditServerColor] = useState("#5865f2");
 
   const [showCreateHubModal, setShowCreateHubModal] = useState(false);
   const [newHubName, setNewHubName] = useState("");
@@ -186,7 +225,13 @@ function AppContent() {
   const [editUsername, setEditUsername] = useState("");
   const [editBio, setEditBio] = useState("");
   const [editAvatarUrl, setEditAvatarUrl] = useState("");
+  const [editAvatarColor, setEditAvatarColor] = useState("#5865f2");
   const [editTheme, setEditTheme] = useState("dark");
+  const [editLanguage, setEditLanguage] = useState("en");
+  const [editStatus, setEditStatus] = useState("online");
+  const [editCustomStatus, setEditCustomStatus] = useState("");
+  const [editSounds, setEditSounds] = useState(true);
+  const [editCompact, setEditCompact] = useState(false);
   const [inspectedMember, setInspectedMember] = useState(null);
 
   const [activeVoiceKey, setActiveVoiceKey] = useState(null);
@@ -200,7 +245,8 @@ function AppContent() {
   const activeVoiceKeyRef = useRef(null);
   const messagesEndRef = useRef(null);
 
-  const t = TRANSLATIONS[currentUser?.language || "en"] || TRANSLATIONS.en;
+  const activeLang = currentUser?.language || "en";
+  const t = TRANSLATIONS[activeLang] || TRANSLATIONS.en;
   const theme = APP_THEMES[currentUser?.app_theme || "dark"] || APP_THEMES.dark;
   const activeHub = activeHubId ? myHubs.find((h) => h.id === activeHubId) || null : null;
 
@@ -283,6 +329,7 @@ function AppContent() {
       else {
         const normalizedUser = {
           ...data.user,
+          language: data.user?.language || "en",
           created_at: data.user?.created_at || data.user?.createdAt || new Date().toISOString(),
         };
         localStorage.setItem("miscord_token", data.token);
@@ -480,10 +527,20 @@ function AppContent() {
   const channelsList = activeHub ? [...(activeHub.textRooms || []), ...(activeHub.voiceRooms || [])] : [];
   const pinnedMessages = messages.filter((m) => pinnedIds.includes(m.id));
 
+  const sendWindowAction = (action) => {
+    if (window.miscordDesktop?.windowControl) {
+      window.miscordDesktop.windowControl(action);
+    } else if (window.electronAPI?.windowControl) {
+      window.electronAPI.windowControl(action);
+    } else {
+      socket.emit("window_control", action);
+    }
+  };
+
   const windowControls = {
-    onMinimize: () => window.electronAPI?.windowControl?.("minimize") || socket.emit("window_control", "minimize"),
-    onMaximize: () => window.electronAPI?.windowControl?.("maximize") || socket.emit("window_control", "maximize"),
-    onClose: () => window.electronAPI?.windowControl?.("close") || socket.emit("window_control", "close"),
+    onMinimize: () => sendWindowAction("minimize"),
+    onMaximize: () => sendWindowAction("maximize"),
+    onClose: () => sendWindowAction("close"),
   };
 
   const channelsNode = (
@@ -639,6 +696,8 @@ function AppContent() {
                 setEditServerName(activeHub.name || "");
                 setEditServerPrivacy(activeHub.privacy || "private");
                 setEditServerIcon(activeHub.icon_url || "");
+                setEditServerDescription(activeHub.description || "");
+                setEditServerColor(activeHub.accent_color || "#5865f2");
                 setShowServerModal(true);
               }}
             >
@@ -663,12 +722,21 @@ function AppContent() {
         </div>
       )}
 
-      <div style={{ flex: 1, overflowY: "auto", padding: "12px 16px", display: "flex", flexDirection: "column", gap: 10 }}>
+      <div
+        style={{
+          flex: 1,
+          overflowY: "auto",
+          padding: "12px 16px",
+          display: "flex",
+          flexDirection: "column",
+          gap: currentUser?.compact_mode ? 4 : 10,
+        }}
+      >
         {messages.map((msg) => (
           <div key={msg.id} style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
             <AvatarBadge
               user={{ username: msg.sender, avatar_color: msg.avatar_color, avatar_url: msg.avatar_url }}
-              size={30}
+              size={currentUser?.compact_mode ? 24 : 30}
             />
             <div style={{ flex: 1 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -774,11 +842,26 @@ function AppContent() {
         }}
         onOpenExplore={() => setShowExploreModal(true)}
         onOpenInvite={() => activeHub && setShowInviteModal(true)}
+        onUpdateHub={({ hubId, name, privacy, icon_url, banner_url }) => {
+          setMyHubs((prev) =>
+            prev.map((h) =>
+              h.id === hubId ? { ...h, name, privacy, icon_url, banner_url } : h
+            )
+          );
+          socket.emit("update_hub", { hubId, name, privacy, icon_url, banner_url });
+          showToast(activeLang === "el" ? "Ο server ενημερώθηκε." : "Server updated.");
+        }}
         onOpenSettings={() => {
           setEditUsername(currentUser.username || "");
           setEditBio(currentUser.bio || "");
           setEditAvatarUrl(currentUser.avatar_url || "");
+          setEditAvatarColor(currentUser.avatar_color || "#5865f2");
           setEditTheme(currentUser.app_theme || "dark");
+          setEditLanguage(currentUser.language || "en");
+          setEditStatus(currentUser.status || "online");
+          setEditCustomStatus(currentUser.custom_status || "");
+          setEditSounds(currentUser.sound_effects !== false);
+          setEditCompact(Boolean(currentUser.compact_mode));
           setShowUserSettings(true);
         }}
         currentUser={currentUser}
@@ -841,7 +924,49 @@ function AppContent() {
       {showServerModal && activeHub && (
         <div className="miscord-modal-backdrop" onClick={() => setShowServerModal(false)}>
           <div className="miscord-modal" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ margin: 0 }}>Server Settings</h3>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <h3 style={{ margin: 0 }}>{t.serverSettings}</h3>
+              <button type="button" className="miscord-btn" onClick={() => setShowServerModal(false)}>
+                {t.close}
+              </button>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              {editServerIcon ? (
+                <img
+                  src={editServerIcon}
+                  alt={editServerName}
+                  style={{ width: 48, height: 48, borderRadius: 12, objectFit: "cover" }}
+                />
+              ) : (
+                <div
+                  style={{
+                    width: 48,
+                    height: 48,
+                    borderRadius: 12,
+                    background: editServerColor,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    fontWeight: 700,
+                    fontSize: 18,
+                  }}
+                >
+                  {(editServerName || "S")[0].toUpperCase()}
+                </div>
+              )}
+              <label className="miscord-btn" style={{ display: "inline-flex", width: "fit-content" }}>
+                {t.uploadServerIcon}
+                <input
+                  type="file"
+                  accept="image/*"
+                  style={{ display: "none" }}
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (f) setEditServerIcon(await fileToDataUrl(f));
+                  }}
+                />
+              </label>
+            </div>
             <input
               className="miscord-input"
               value={editServerName}
@@ -854,26 +979,29 @@ function AppContent() {
               onChange={(e) => setEditServerIcon(e.target.value)}
               placeholder="Server Icon URL (https://...)"
             />
-            <label className="miscord-btn" style={{ display: "inline-flex", width: "fit-content" }}>
-              Upload Server Icon
+            <input
+              className="miscord-input"
+              value={editServerDescription}
+              onChange={(e) => setEditServerDescription(e.target.value)}
+              placeholder={t.serverDescription}
+            />
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <span style={{ fontSize: 12, color: theme.muted }}>Server Color:</span>
               <input
-                type="file"
-                accept="image/*"
-                style={{ display: "none" }}
-                onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  if (f) setEditServerIcon(await fileToDataUrl(f));
-                }}
+                type="color"
+                value={editServerColor}
+                onChange={(e) => setEditServerColor(e.target.value)}
+                style={{ width: 36, height: 28, border: "none", background: "transparent", cursor: "pointer" }}
               />
-            </label>
+            </div>
             <select
               className="miscord-input"
               value={editServerPrivacy}
               onChange={(e) => setEditServerPrivacy(e.target.value)}
             >
-              <option value="private">Private</option>
-              <option value="request">Request to Join</option>
-              <option value="public">Public</option>
+              <option value="private">{t.privacyPrivate}</option>
+              <option value="request">{t.privacyRequest}</option>
+              <option value="public">{t.privacyPublic}</option>
             </select>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
               {activeHub.owner_id === currentUser.id ? (
@@ -886,7 +1014,7 @@ function AppContent() {
                     setShowServerModal(false);
                   }}
                 >
-                  Delete Server
+                  {t.deleteServer}
                 </button>
               ) : (
                 <button
@@ -898,7 +1026,7 @@ function AppContent() {
                     setShowServerModal(false);
                   }}
                 >
-                  Leave Server
+                  {t.leaveServer}
                 </button>
               )}
               <button
@@ -909,7 +1037,16 @@ function AppContent() {
                   const nextIcon = editServerIcon.trim();
                   setMyHubs((prev) =>
                     prev.map((h) =>
-                      h.id === activeHub.id ? { ...h, name: nextName, privacy: editServerPrivacy, icon_url: nextIcon } : h
+                      h.id === activeHub.id
+                        ? {
+                            ...h,
+                            name: nextName,
+                            privacy: editServerPrivacy,
+                            icon_url: nextIcon,
+                            description: editServerDescription,
+                            accent_color: editServerColor,
+                          }
+                        : h
                     )
                   );
                   socket.emit("update_hub", {
@@ -917,6 +1054,8 @@ function AppContent() {
                     name: nextName,
                     privacy: editServerPrivacy,
                     icon_url: nextIcon,
+                    description: editServerDescription,
+                    accent_color: editServerColor,
                   });
                   setShowServerModal(false);
                   showToast("Server updated.");
@@ -944,9 +1083,9 @@ function AppContent() {
               value={newHubPrivacy}
               onChange={(e) => setNewHubPrivacy(e.target.value)}
             >
-              <option value="private">Private</option>
-              <option value="request">Request to Join</option>
-              <option value="public">Public</option>
+              <option value="private">{t.privacyPrivate}</option>
+              <option value="request">{t.privacyRequest}</option>
+              <option value="public">{t.privacyPublic}</option>
             </select>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
               <button type="button" className="miscord-btn" onClick={() => setShowCreateHubModal(false)}>
@@ -1121,16 +1260,17 @@ function AppContent() {
 
       {showUserSettings && (
         <div className="miscord-modal-backdrop" onClick={() => setShowUserSettings(false)}>
-          <div className="miscord-modal" onClick={(e) => e.stopPropagation()}>
+          <div className="miscord-modal" style={{ maxHeight: "88vh", overflowY: "auto" }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <h3 style={{ margin: 0 }}>{t.userSettings}</h3>
               <button type="button" className="miscord-btn" onClick={() => setShowUserSettings(false)}>
-                Close
+                {t.close}
               </button>
             </div>
             <div style={{ fontSize: 12, color: theme.muted }}>
-              Profile created: <strong>{formatCreatedDate(currentUser)}</strong>
+              {t.profileCreated} <strong>{formatCreatedDate(currentUser, editLanguage)}</strong>
             </div>
+
             <input
               className="miscord-input"
               value={editUsername}
@@ -1143,30 +1283,82 @@ function AppContent() {
               onChange={(e) => setEditAvatarUrl(e.target.value)}
               placeholder="Avatar URL (https://...)"
             />
-            <label className="miscord-btn" style={{ display: "inline-flex", width: "fit-content" }}>
-              Upload Avatar
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <label className="miscord-btn" style={{ display: "inline-flex", width: "fit-content" }}>
+                {t.uploadAvatar}
+                <input
+                  type="file"
+                  accept="image/*"
+                  style={{ display: "none" }}
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (f) setEditAvatarUrl(await fileToDataUrl(f));
+                  }}
+                />
+              </label>
+              <span style={{ fontSize: 12, color: theme.muted }}>Fallback Color:</span>
               <input
-                type="file"
-                accept="image/*"
-                style={{ display: "none" }}
-                onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  if (f) setEditAvatarUrl(await fileToDataUrl(f));
-                }}
+                type="color"
+                value={editAvatarColor}
+                onChange={(e) => setEditAvatarColor(e.target.value)}
+                style={{ width: 34, height: 28, border: "none", background: "transparent", cursor: "pointer" }}
               />
-            </label>
-            <select
-              className="miscord-input"
-              value={editTheme}
-              onChange={(e) => setEditTheme(e.target.value)}
-            >
-              <option value="dark">Dark</option>
-              <option value="amoled">AMOLED</option>
-              <option value="blurple">Blurple</option>
-              <option value="crimson">Crimson</option>
-              <option value="forest">Forest</option>
-              <option value="light">Light</option>
-            </select>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <div>
+                <div style={{ fontSize: 11, color: theme.muted, marginBottom: 4 }}>{t.languageLabel}</div>
+                <select
+                  className="miscord-input"
+                  value={editLanguage}
+                  onChange={(e) => setEditLanguage(e.target.value)}
+                >
+                  <option value="en">English (US)</option>
+                  <option value="el">Ελληνικά (GR)</option>
+                </select>
+              </div>
+              <div>
+                <div style={{ fontSize: 11, color: theme.muted, marginBottom: 4 }}>{t.themeLabel}</div>
+                <select
+                  className="miscord-input"
+                  value={editTheme}
+                  onChange={(e) => setEditTheme(e.target.value)}
+                >
+                  <option value="dark">Dark</option>
+                  <option value="amoled">AMOLED</option>
+                  <option value="blurple">Blurple</option>
+                  <option value="crimson">Crimson</option>
+                  <option value="forest">Forest</option>
+                  <option value="light">Light</option>
+                </select>
+              </div>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <div>
+                <div style={{ fontSize: 11, color: theme.muted, marginBottom: 4 }}>{t.statusLabel}</div>
+                <select
+                  className="miscord-input"
+                  value={editStatus}
+                  onChange={(e) => setEditStatus(e.target.value)}
+                >
+                  <option value="online">Online</option>
+                  <option value="idle">Idle</option>
+                  <option value="dnd">Do Not Disturb</option>
+                  <option value="invisible">Invisible</option>
+                </select>
+              </div>
+              <div>
+                <div style={{ fontSize: 11, color: theme.muted, marginBottom: 4 }}>Custom Status</div>
+                <input
+                  className="miscord-input"
+                  value={editCustomStatus}
+                  onChange={(e) => setEditCustomStatus(e.target.value)}
+                  placeholder={t.customStatusPlaceholder}
+                />
+              </div>
+            </div>
+
             <textarea
               className="miscord-input"
               rows={2}
@@ -1174,7 +1366,17 @@ function AppContent() {
               onChange={(e) => setEditBio(e.target.value)}
               placeholder={t.aboutMe}
             />
-            <div style={{ display: "flex", justifyContent: "space-between" }}>
+
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, cursor: "pointer" }}>
+              <input type="checkbox" checked={editSounds} onChange={(e) => setEditSounds(e.target.checked)} />
+              <span>{t.soundEffects}</span>
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, cursor: "pointer" }}>
+              <input type="checkbox" checked={editCompact} onChange={(e) => setEditCompact(e.target.checked)} />
+              <span>{t.compactMessages}</span>
+            </label>
+
+            <div style={{ display: "flex", justifyContent: "space-between", marginTop: 4 }}>
               <button
                 type="button"
                 className="miscord-btn danger"
@@ -1194,11 +1396,17 @@ function AppContent() {
                   updateUserPreference({
                     username: editUsername.trim() || currentUser.username,
                     avatar_url: editAvatarUrl.trim(),
+                    avatar_color: editAvatarColor,
                     app_theme: editTheme,
+                    language: editLanguage,
+                    status: editStatus,
+                    custom_status: editCustomStatus.trim(),
+                    sound_effects: editSounds,
+                    compact_mode: editCompact,
                     bio: editBio,
                   });
                   setShowUserSettings(false);
-                  showToast("Profile saved.");
+                  showToast(editLanguage === "el" ? "Οι ρυθμίσεις αποθηκεύτηκαν." : "Profile saved.");
                 }}
               >
                 {t.saveChanges}
@@ -1217,7 +1425,7 @@ function AppContent() {
                 <div style={{ fontWeight: 700 }}>{inspectedMember.username}</div>
                 <div style={{ fontSize: 12, color: theme.muted }}>{inspectedMember.bio || "No bio."}</div>
                 <div style={{ fontSize: 11, color: theme.muted }}>
-                  Joined: {formatCreatedDate(inspectedMember)}
+                  {t.joined} {formatCreatedDate(inspectedMember, activeLang)}
                 </div>
               </div>
             </div>
@@ -1238,7 +1446,7 @@ function AppContent() {
                       setInspectedMember(null);
                     }}
                   >
-                    Add Friend
+                    {t.addFriend}
                   </button>
                 ) : (
                   <button
