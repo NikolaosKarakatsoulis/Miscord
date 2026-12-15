@@ -9,26 +9,13 @@ const {
   nativeImage,
 } = require("electron");
 const path = require("path");
-const { app, BrowserWindow, Menu } = require("electron");
-
-Menu.setApplicationMenu(null);
-
-const win = new BrowserWindow({
-  width: 1280,
-  height: 800,
-  frame: false,          // αν θες εντελώς frameless όπως πριν
-  autoHideMenuBar: true,
-  webPreferences: {
-    contextIsolation: true,
-    nodeIntegration: false,
-  },
-});
-
-win.setMenuBarVisibility(false);
 
 const APP_URL = process.env.MISCORD_URL || "https://miscord-nine.vercel.app";
 const ICO_PATH = path.join(__dirname, "build", "icon.ico");
 const PNG_PATH = path.join(__dirname, "build", "icon.png");
+const PARTITION_NAME = "persist:miscord";
+
+Menu.setApplicationMenu(null);
 
 let mainWindow = null;
 let pickerWindow = null;
@@ -132,17 +119,24 @@ function createTray() {
 }
 
 function createMainWindow() {
+  const appSession = session.fromPartition(PARTITION_NAME);
+
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
+    frame: false,
+    autoHideMenuBar: true,
     icon: getWindowIconPath(),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
+      partition: PARTITION_NAME,
       contextIsolation: true,
       nodeIntegration: false,
     },
   });
 
+  mainWindow.setMenuBarVisibility(false);
+  mainWindow.removeMenu?.();
   mainWindow.loadURL(APP_URL);
 
   mainWindow.on("close", (event) => {
@@ -152,7 +146,7 @@ function createMainWindow() {
     }
   });
 
-  session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+  appSession.setDisplayMediaRequestHandler(async (_request, callback) => {
     try {
       const sourceId = await openScreenPicker();
       if (!sourceId) {
@@ -187,14 +181,18 @@ function openScreenPicker() {
       height: 540,
       parent: mainWindow,
       modal: true,
+      autoHideMenuBar: true,
       icon: getWindowIconPath(),
       webPreferences: {
         preload: path.join(__dirname, "preload.js"),
+        partition: PARTITION_NAME,
         contextIsolation: true,
         nodeIntegration: false,
       },
     });
 
+    pickerWindow.setMenuBarVisibility(false);
+    pickerWindow.removeMenu?.();
     pickerWindow.loadFile(path.join(__dirname, "picker.html"));
 
     pickerWindow.on("closed", () => {
@@ -247,6 +245,24 @@ ipcMain.on("set-voice-speaking", (_event, payload) => {
   setTraySpeakingBlink(Boolean(payload));
 });
 
+ipcMain.on("window-control", (_event, action) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (action === "minimize") mainWindow.minimize();
+  if (action === "maximize") {
+    if (mainWindow.isMaximized()) mainWindow.unmaximize();
+    else mainWindow.maximize();
+  }
+  if (action === "close") {
+    isQuitting = true;
+    app.quit();
+  }
+});
+
+app.on("browser-window-created", (_event, win) => {
+  win.setMenuBarVisibility(false);
+  win.removeMenu?.();
+});
+
 app.whenReady().then(() => {
   if (process.platform === "darwin" && app.dock) {
     const dockIcon = nativeImage.createFromPath(PNG_PATH);
@@ -275,12 +291,4 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin" && isQuitting) {
     app.quit();
   }
-});
-const { app, BrowserWindow, Menu } = require("electron");
-
-Menu.setApplicationMenu(null);
-
-app.on("browser-window-created", (_, win) => {
-  win.setMenuBarVisibility(false);
-  win.removeMenu?.();
 });

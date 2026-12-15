@@ -4,7 +4,7 @@ import {
   applyUiCssVars,
   loadUiStore,
   resolveHubConfig,
-  saveUiStore
+  saveUiStore,
 } from "../uiCustomization";
 import CustomizeDrawer from "./CustomizeDrawer";
 import QuickSwitcherModal from "./QuickSwitcherModal";
@@ -12,7 +12,10 @@ import QuickSwitcherModal from "./QuickSwitcherModal";
 function getInitials(name = "") {
   const parts = String(name).trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return "MC";
-  return parts.slice(0, 2).map((p) => p[0].toUpperCase()).join("");
+  return parts
+    .slice(0, 2)
+    .map((p) => p[0].toUpperCase())
+    .join("");
 }
 
 export default function MiscordShell({
@@ -30,11 +33,16 @@ export default function MiscordShell({
   membersSlot,
   onSelectChannel,
   channels = [],
-  windowControls = null
+  windowControls = null,
 }) {
-  const [uiStore, setUiStore] = useState(() => loadUiStore());
+  const userId = currentUser?.id || null;
+  const [uiStore, setUiStore] = useState(() => loadUiStore(userId));
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
+
+  useEffect(() => {
+    setUiStore(loadUiStore(userId));
+  }, [userId]);
 
   const activeHubId = activeHub?.id || null;
   const activeUi = resolveHubConfig(uiStore, activeHubId);
@@ -63,11 +71,11 @@ export default function MiscordShell({
           ...(prev.byHub || {}),
           [key]: {
             ...((prev.byHub && prev.byHub[key]) || {}),
-            ...patch
-          }
-        }
+            ...patch,
+          },
+        },
       };
-      saveUiStore(next);
+      saveUiStore(next, userId);
       return next;
     });
   };
@@ -75,7 +83,7 @@ export default function MiscordShell({
   const saveUiAsGlobal = () => {
     setUiStore((prev) => {
       const next = { ...prev, global: { ...activeUi } };
-      saveUiStore(next);
+      saveUiStore(next, userId);
       return next;
     });
   };
@@ -86,7 +94,7 @@ export default function MiscordShell({
       const byHub = { ...(prev.byHub || {}) };
       delete byHub[activeHubId];
       const next = { ...prev, byHub };
-      saveUiStore(next);
+      saveUiStore(next, userId);
       return next;
     });
   };
@@ -104,10 +112,14 @@ export default function MiscordShell({
         <div className="no-drag" style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <span style={{ fontWeight: 700, fontSize: 13 }}>Miscord</span>
           {onOpenExplore ? (
-            <button type="button" className="ghost-btn" onClick={onOpenExplore}>Explore</button>
+            <button type="button" className="ghost-btn" onClick={onOpenExplore}>
+              Explore
+            </button>
           ) : null}
           {onOpenInvite ? (
-            <button type="button" className="ghost-btn" onClick={onOpenInvite}>Invite</button>
+            <button type="button" className="ghost-btn" onClick={onOpenInvite}>
+              Invite
+            </button>
           ) : null}
         </div>
 
@@ -160,7 +172,11 @@ export default function MiscordShell({
             title="Profile & User Settings"
           >
             {currentUser?.avatar_url ? (
-              <img src={currentUser.avatar_url} alt={currentUser.username || "User"} className="mc-user-avatar" />
+              <img
+                src={currentUser.avatar_url}
+                alt={currentUser.username || "User"}
+                className="mc-user-avatar"
+              />
             ) : (
               <span
                 className="mc-user-avatar"
@@ -189,19 +205,27 @@ export default function MiscordShell({
 
           {windowControls ? (
             <div style={{ display: "flex", gap: 4, marginLeft: 2 }}>
-              <button type="button" className="ghost-btn" onClick={windowControls.onMinimize}>—</button>
-              <button type="button" className="ghost-btn" onClick={windowControls.onMaximize}>□</button>
-              <button type="button" className="ghost-btn" onClick={windowControls.onClose}>✕</button>
+              <button type="button" className="ghost-btn" onClick={windowControls.onMinimize}>
+                —
+              </button>
+              <button type="button" className="ghost-btn" onClick={windowControls.onMaximize}>
+                □
+              </button>
+              <button type="button" className="ghost-btn" onClick={windowControls.onClose}>
+                ✕
+              </button>
             </div>
           ) : null}
         </div>
       </header>
 
       <main className={workspaceClass}>
-        <aside className="mc-panel">{channelsSlot}</aside>
-        <section className="mc-panel" style={{ padding: 0, overflow: "hidden" }}>{chatSlot}</section>
+        <aside className="mc-panel no-drag">{channelsSlot}</aside>
+        <section className="mc-panel no-drag" style={{ padding: 0, overflow: "hidden" }}>
+          {chatSlot}
+        </section>
         {activeUi.layoutMode !== "focus" ? (
-          <aside className="mc-panel">{membersSlot}</aside>
+          <aside className="mc-panel no-drag">{membersSlot}</aside>
         ) : null}
       </main>
 
