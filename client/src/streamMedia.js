@@ -39,28 +39,35 @@ export function setStreamPreset(presetKey) {
 }
 
 export async function startScreenShareStream(prefs = getStreamPreferences()) {
-  const constraints = {
-    video: {
-      width: { ideal: prefs.width },
-      height: { ideal: prefs.height },
-      frameRate: { ideal: prefs.fps, max: prefs.fps },
-    },
-    audio: true,
+  const videoConstraints = {
+    width: { ideal: prefs.width },
+    height: { ideal: prefs.height },
+    frameRate: { ideal: prefs.fps, max: prefs.fps },
   };
 
-  const stream = navigator.mediaDevices.getDisplayMedia
-    ? await navigator.mediaDevices.getDisplayMedia(constraints)
-    : await navigator.mediaDevices.getUserMedia({ video: constraints.video, audio: false });
+  let stream = null;
+  if (navigator.mediaDevices?.getDisplayMedia) {
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: videoConstraints,
+        audio: true,
+      });
+    } catch {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: videoConstraints,
+        audio: false,
+      });
+    }
+  } else {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: videoConstraints,
+      audio: false,
+    });
+  }
 
   const [videoTrack] = stream.getVideoTracks();
   if (videoTrack && videoTrack.applyConstraints) {
-    await videoTrack
-      .applyConstraints({
-        width: { ideal: prefs.width },
-        height: { ideal: prefs.height },
-        frameRate: { ideal: prefs.fps, max: prefs.fps },
-      })
-      .catch(() => {});
+    await videoTrack.applyConstraints(videoConstraints).catch(() => {});
   }
 
   return stream;
@@ -72,13 +79,15 @@ export async function applyStreamBitrate(peerConnection, maxBitrate = 8_000_000)
 
   await Promise.all(
     senders.map(async (sender) => {
-      const params = sender.getParameters();
-      if (!params.encodings || params.encodings.length === 0) {
-        params.encodings = [{}];
-      }
-      params.encodings[0].maxBitrate = maxBitrate;
-      params.degradationPreference = "maintain-resolution";
-      await sender.setParameters(params).catch(() => {});
+      try {
+        const params = sender.getParameters();
+        if (!params.encodings || params.encodings.length === 0) {
+          params.encodings = [{}];
+        }
+        params.encodings[0].maxBitrate = maxBitrate;
+        params.degradationPreference = "maintain-resolution";
+        await sender.setParameters(params).catch(() => {});
+      } catch {}
     })
   );
 }
@@ -87,10 +96,7 @@ export async function toggleStreamFullscreen(
   containerEl,
   { isFallbackFullscreen = false, setFallbackFullscreen = null, videoEl = null } = {}
 ) {
-  const fsEl =
-    document.fullscreenElement ||
-    document.webkitFullscreenElement ||
-    null;
+  const fsEl = document.fullscreenElement || document.webkitFullscreenElement || null;
 
   if (fsEl) {
     if (document.exitFullscreen) {
@@ -111,25 +117,19 @@ export async function toggleStreamFullscreen(
     try {
       await containerEl.requestFullscreen();
       return true;
-    } catch {
-      // Fallback για iOS Safari / περιορισμένα webviews
-    }
+    } catch {}
   } else if (containerEl?.webkitRequestFullscreen) {
     try {
       containerEl.webkitRequestFullscreen();
       return true;
-    } catch {
-      // Fallback παρακάτω
-    }
+    } catch {}
   }
 
   if (videoEl?.webkitEnterFullscreen) {
     try {
       videoEl.webkitEnterFullscreen();
       return true;
-    } catch {
-      // Fallback παρακάτω
-    }
+    } catch {}
   }
 
   setFallbackFullscreen?.(true);

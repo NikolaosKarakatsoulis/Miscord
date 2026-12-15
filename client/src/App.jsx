@@ -11,6 +11,7 @@ import {
   STREAM_QUALITY_PRESETS,
   getStreamPreferences,
   setStreamPreset,
+  startScreenShareStream,
   applyStreamBitrate,
   toggleStreamFullscreen,
 } from "./streamMedia";
@@ -831,19 +832,27 @@ function AppContent() {
 
     for (const [targetSocketId, pc] of Object.entries(peersRef.current)) {
       const senders = pc.getSenders();
-      const videoSender = senders.find(
-        (s) => s.track?.kind === "video" || (!s.track && senders.indexOf(s) > 0)
-      );
+      const videoSender = senders.find((s) => s.track?.kind === "video");
 
-      if (videoSender) {
-        await videoSender.replaceTrack(newVideoTrack).catch(() => {});
-      } else if (newVideoTrack && activeMediaStream) {
-        pc.addTrack(newVideoTrack, activeMediaStream);
+      if (newVideoTrack && activeMediaStream) {
+        if (videoSender) {
+          await videoSender.replaceTrack(newVideoTrack).catch(() => {});
+        } else {
+          pc.addTrack(newVideoTrack, activeMediaStream);
+        }
+      } else if (videoSender) {
+        try {
+          pc.removeTrack(videoSender);
+        } catch {
+          await videoSender.replaceTrack(null).catch(() => {});
+        }
       }
 
-      const prevAudioSenders = videoSendersRef.current[targetSocketId] || [];
-      prevAudioSenders.forEach((s) => {
-        try { pc.removeTrack(s); } catch {}
+      const prevMediaAudioSenders = videoSendersRef.current[targetSocketId] || [];
+      prevMediaAudioSenders.forEach((s) => {
+        try {
+          pc.removeTrack(s);
+        } catch {}
       });
       videoSendersRef.current[targetSocketId] = [];
 
@@ -944,9 +953,6 @@ function AppContent() {
     const createPeer = (targetSocketId, initiator) => {
       if (peersRef.current[targetSocketId]) return peersRef.current[targetSocketId];
       const pc = new RTCPeerConnection(ICE_CONFIG);
-      try {
-        pc.addTransceiver("video", { direction: "sendrecv" });
-      } catch {}
       peersRef.current[targetSocketId] = pc;
 
       if (localStreamRef.current) {
@@ -981,16 +987,6 @@ function AppContent() {
           }));
           setStageMinimized(false);
 
-          event.track.onmute = () => {
-            if (!event.track.readyState || event.track.readyState === "ended") {
-              setRemoteVideoStreams((prev) => {
-                const copy = { ...prev };
-                delete copy[targetSocketId];
-                return copy;
-              });
-            }
-          };
-
           event.track.onended = () => {
             setRemoteVideoStreams((prev) => {
               const copy = { ...prev };
@@ -999,10 +995,11 @@ function AppContent() {
             });
           };
         } else if (event.track.kind === "audio") {
-          let audioEl = document.getElementById(`audio-${targetSocketId}-${event.track.id}`);
+          const audioId = `audio-${targetSocketId}-${event.track.id}`;
+          let audioEl = document.getElementById(audioId);
           if (!audioEl) {
             audioEl = document.createElement("audio");
-            audioEl.id = `audio-${targetSocketId}-${event.track.id}`;
+            audioEl.id = audioId;
             audioEl.autoplay = true;
             document.body.appendChild(audioEl);
           }
@@ -1537,14 +1534,7 @@ function AppContent() {
     }
     try {
       const prefs = getStreamPreferences();
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: {
-          width: { ideal: prefs.width },
-          height: { ideal: prefs.height },
-          frameRate: { ideal: prefs.fps, max: prefs.fps },
-        },
-        audio: true,
-      });
+      const stream = await startScreenShareStream(prefs);
       screenStreamRef.current = stream;
       setIsSharingScreen(true);
       setStageMinimized(false);
@@ -1555,7 +1545,9 @@ function AppContent() {
         setIsSharingScreen(false);
         await syncOutboundMediaTracksToPeers();
       });
-    } catch {}
+    } catch (err) {
+      showToast(err?.message || (activeLang === "el" ? "Ακυρώθηκε το share screen." : "Screen share cancelled."));
+    }
   };
 
   const toggleCamera = async () => {
