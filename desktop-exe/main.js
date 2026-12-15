@@ -276,3 +276,11 @@ app.on("window-all-closed", () => {
     app.quit();
   }
 });
+const { app, BrowserWindow, Menu } = require("electron");
+
+Menu.setApplicationMenu(null);
+
+app.on("browser-window-created", (_, win) => {
+  win.setMenuBarVisibility(false);
+  win.removeMenu?.();
+});
