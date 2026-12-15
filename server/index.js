@@ -217,6 +217,23 @@ io.on("connection", async (socket) => {
     await sendUserWorkspace(socket, user.id);
     socket.emit("voice_state_update", voiceParticipants);
     await broadcastMembers();
+    socket.on("delete_room", ({ hubId, type, roomId, roomName, requesterId }) => {
+  const hub = hubs.find((h) => h.id === hubId);
+  if (!hub || hub.owner_id !== requesterId) return;
+  if (type === "text") {
+    hub.textRooms = (hub.textRooms || []).filter((r) => r.id !== roomId && r.name !== roomName);
+  } else if (type === "voice") {
+    hub.voiceRooms = (hub.voiceRooms || []).filter((r) => r.id !== roomId && r.name !== roomName);
+  }
+  broadcastWorkspaceSync();
+});
+
+socket.on("kick_member", ({ hubId, targetUserId, requesterId }) => {
+  const hub = hubs.find((h) => h.id === hubId);
+  if (!hub || hub.owner_id !== requesterId || targetUserId === requesterId) return;
+  hub.memberIds = (hub.memberIds || []).filter((id) => id !== targetUserId);
+  broadcastWorkspaceSync();
+});
   });
 
   // --- FRIENDS SYSTEM ---

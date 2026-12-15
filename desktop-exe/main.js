@@ -9,6 +9,7 @@ const {
   nativeImage,
 } = require("electron");
 const path = require("path");
+const { autoUpdater } = require("electron-updater");
 
 const APP_URL = process.env.MISCORD_URL || "https://miscord-nine.vercel.app";
 const ICO_PATH = path.join(__dirname, "build", "icon.ico");
@@ -17,6 +18,9 @@ const PARTITION_NAME = "persist:miscord";
 
 Menu.setApplicationMenu(null);
 
+autoUpdater.autoDownload = true;
+autoUpdater.autoInstallOnAppQuit = true;
+
 let mainWindow = null;
 let pickerWindow = null;
 let pendingPickerResolve = null;
@@ -24,8 +28,9 @@ let tray = null;
 let isQuitting = false;
 let blinkTimer = null;
 let blinkState = false;
+let isInVoiceCall = false;
 let isSpeakingInCall = false;
-let speakingTrayImage = null;
+let redDotTrayImage = null;
 
 function getWindowIconPath() {
   const ico = nativeImage.createFromPath(ICO_PATH);
@@ -42,15 +47,16 @@ function getBaseTrayIcon() {
   return png.resize({ width: 16, height: 16 });
 }
 
-function getSpeakingTrayIcon() {
-  if (speakingTrayImage && !speakingTrayImage.isEmpty()) {
-    return speakingTrayImage;
+function getRedDotTrayIcon() {
+  if (redDotTrayImage && !redDotTrayImage.isEmpty()) {
+    return redDotTrayImage;
   }
   return getBaseTrayIcon();
 }
 
-function setTraySpeakingBlink(active) {
-  isSpeakingInCall = Boolean(active);
+function updateTrayVoiceState({ inCall, speaking }) {
+  isInVoiceCall = Boolean(inCall);
+  isSpeakingInCall = Boolean(speaking);
 
   if (blinkTimer) {
     clearInterval(blinkTimer);
@@ -61,22 +67,65 @@ function setTraySpeakingBlink(active) {
   if (!tray || tray.isDestroyed()) return;
 
   const baseIcon = getBaseTrayIcon();
+  const activeCallIcon = getRedDotTrayIcon();
 
-  if (!isSpeakingInCall) {
-    speakingTrayImage = null;
+  if (!isInVoiceCall) {
+    redDotTrayImage = null;
     tray.setImage(baseIcon);
     tray.setToolTip("Miscord");
     return;
   }
 
+  if (!isSpeakingInCall) {
+    tray.setImage(activeCallIcon);
+    tray.setToolTip("Miscord — Σε κλήση");
+    return;
+  }
+
   tray.setToolTip("Miscord — Μιλάτε σε κλήση");
-  tray.setImage(getSpeakingTrayIcon());
+  tray.setImage(activeCallIcon);
 
   blinkTimer = setInterval(() => {
     if (!tray || tray.isDestroyed()) return;
     blinkState = !blinkState;
-    tray.setImage(blinkState ? getSpeakingTrayIcon() : baseIcon);
-  }, 450);
+    tray.setImage(blinkState ? activeCallIcon : baseIcon);
+  }, 380);
+}
+
+function sendUpdaterStatus(status, info = {}) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("updater-status", { status, ...info });
+  }
+}
+
+function setupAutoUpdater() {
+  autoUpdater.on("checking-for-update", () => {
+    sendUpdaterStatus("checking");
+  });
+
+  autoUpdater.on("update-available", (info) => {
+    sendUpdaterStatus("available", { version: info?.version || "" });
+  });
+
+  autoUpdater.on("update-not-available", () => {
+    sendUpdaterStatus("not-available");
+  });
+
+  autoUpdater.on("download-progress", (progress) => {
+    sendUpdaterStatus("downloading", { percent: Math.round(progress?.percent || 0) });
+  });
+
+  autoUpdater.on("update-downloaded", (info) => {
+    sendUpdaterStatus("downloaded", { version: info?.version || "" });
+  });
+
+  autoUpdater.on("error", (err) => {
+    sendUpdaterStatus("error", { message: err?.message || "Update error" });
+  });
+
+  setTimeout(() => {
+    autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+  }, 4000);
 }
 
 function createTray() {
@@ -94,12 +143,18 @@ function createTray() {
         mainWindow.focus();
       },
     },
+    {
+      label: "Έλεγχος για Ενημερώσεις",
+      click: () => {
+        autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+      },
+    },
     { type: "separator" },
     {
       label: "Έξοδος",
       click: () => {
         isQuitting = true;
-        setTraySpeakingBlink(false);
+        updateTrayVoiceState({ inCall: false, speaking: false });
         app.quit();
       },
     },
@@ -236,13 +291,23 @@ ipcMain.on("set-voice-speaking", (_event, payload) => {
     if (payload.iconDataUrl) {
       const img = nativeImage.createFromDataURL(payload.iconDataUrl);
       if (!img.isEmpty()) {
-        speakingTrayImage = img.resize({ width: 16, height: 16 });
+        redDotTrayImage = img.resize({ width: 16, height: 16 });
       }
     }
-    setTraySpeakingBlink(Boolean(payload.speaking));
+    const inCall = payload.inCall !== undefined ? Boolean(payload.inCall) : true;
+    updateTrayVoiceState({ inCall, speaking: Boolean(payload.speaking) });
     return;
   }
-  setTraySpeakingBlink(Boolean(payload));
+  updateTrayVoiceState({ inCall: Boolean(payload), speaking: Boolean(payload) });
+});
+
+ipcMain.on("check-for-updates", () => {
+  autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+});
+
+ipcMain.on("install-update", () => {
+  isQuitting = true;
+  autoUpdater.quitAndInstall(false, true);
 });
 
 ipcMain.on("window-control", (_event, action) => {
@@ -271,6 +336,7 @@ app.whenReady().then(() => {
 
   createTray();
   createMainWindow();
+  setupAutoUpdater();
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -284,7 +350,7 @@ app.whenReady().then(() => {
 
 app.on("before-quit", () => {
   isQuitting = true;
-  setTraySpeakingBlink(false);
+  updateTrayVoiceState({ inCall: false, speaking: false });
 });
 
 app.on("window-all-closed", () => {

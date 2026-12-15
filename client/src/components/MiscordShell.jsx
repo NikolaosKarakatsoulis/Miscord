@@ -146,7 +146,7 @@ export default function MiscordShell({
     <div className={`mc-root ${showRawJson ? "mc-show-json" : ""}`}>
       <header className="mc-topbar">
         <div className="no-drag" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span style={{ fontWeight: 700, fontSize: 13 }}>Miscord</span>
+          <span style={{ fontWeight: 700, fontSize: 13, letterSpacing: "-0.01em" }}>Miscord</span>
           {onOpenExplore ? (
             <button type="button" className="ghost-btn" onClick={onOpenExplore}>
               Explore
@@ -160,44 +160,52 @@ export default function MiscordShell({
         </div>
 
         <div className={`mc-top-dock-wrap ${activeUi.topDockPosition === "left" ? "left" : "center"}`}>
-          <nav className="mc-server-dock no-drag" aria-label="Servers">
-            <button
-              type="button"
-              className={`mc-srv-btn ${!activeHubId ? "active" : ""}`}
-              title="Direct Messages"
-              onClick={() => onSelectHub?.(null)}
-            >
-              DM
-            </button>
-            {hubs.map((hub) => {
-              const isActive = hub.id === activeHubId;
-              return (
-                <button
-                  key={hub.id}
-                  type="button"
-                  className={`mc-srv-btn ${isActive ? "active" : ""}`}
-                  title={hub.name || "Server"}
-                  onClick={() => onSelectHub?.(hub.id)}
-                >
-                  {hub.icon_url ? (
-                    <img src={hub.icon_url} alt={hub.name || "Server"} />
-                  ) : (
-                    getInitials(hub.name)
-                  )}
-                </button>
-              );
-            })}
-            {onCreateHub ? (
+          <div className="mc-dock-cluster no-drag">
+            <nav className="mc-dm-dock" aria-label="Direct Messages">
               <button
                 type="button"
-                className="mc-srv-btn"
-                title="New Server"
-                onClick={onCreateHub}
+                className={`mc-dm-btn ${!activeHubId ? "active" : ""}`}
+                title="Direct Messages & Friends"
+                onClick={() => onSelectHub?.(null)}
               >
-                +
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                </svg>
+                <span>DMs</span>
               </button>
-            ) : null}
-          </nav>
+            </nav>
+
+            <nav className="mc-server-dock" aria-label="Servers">
+              {hubs.map((hub) => {
+                const isActive = hub.id === activeHubId;
+                return (
+                  <button
+                    key={hub.id}
+                    type="button"
+                    className={`mc-srv-btn ${isActive ? "active" : ""}`}
+                    title={hub.name || "Server"}
+                    onClick={() => onSelectHub?.(hub.id)}
+                  >
+                    {hub.icon_url ? (
+                      <img src={hub.icon_url} alt={hub.name || "Server"} />
+                    ) : (
+                      getInitials(hub.name)
+                    )}
+                  </button>
+                );
+              })}
+              {onCreateHub ? (
+                <button
+                  type="button"
+                  className="mc-srv-btn"
+                  title="New Server"
+                  onClick={onCreateHub}
+                >
+                  +
+                </button>
+              ) : null}
+            </nav>
+          </div>
         </div>
 
         <div className="no-drag" style={{ display: "flex", alignItems: "center", gap: 8, position: "relative", zIndex: 60 }}>
@@ -205,7 +213,7 @@ export default function MiscordShell({
             type="button"
             className="mc-user-chip"
             onClick={() => onOpenSettings?.()}
-            title="Profile & User Settings"
+            title="Miscord Settings"
           >
             {currentUser?.avatar_url ? (
               <img
@@ -223,7 +231,7 @@ export default function MiscordShell({
             )}
             <span className="mc-user-meta">
               <span className="mc-user-name">{currentUser?.username || "User"}</span>
-              <span className="mc-user-sub">Profile Settings</span>
+              <span className="mc-user-sub">Settings</span>
             </span>
           </button>
 
@@ -236,34 +244,44 @@ export default function MiscordShell({
             }}
           >
             <span className="mc-btn-title">Customize</span>
-            <span className="mc-btn-sub">Customize Server</span>
+            <span className="mc-btn-sub">Server UI</span>
           </button>
 
           {windowControls ? (
-            <div className="no-drag mc-win-controls" style={{ display: "flex", gap: 4, marginLeft: 2 }}>
+            <div className="no-drag mc-win-controls">
               <button
                 type="button"
-                className="ghost-btn mc-win-btn"
+                className="mc-win-btn"
                 title="Minimize"
+                aria-label="Minimize"
                 onClick={() => windowControls.onMinimize?.()}
               >
-                —
+                <svg width="11" height="11" viewBox="0 0 12 12">
+                  <line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                </svg>
               </button>
               <button
                 type="button"
-                className="ghost-btn mc-win-btn"
+                className="mc-win-btn"
                 title="Maximize"
+                aria-label="Maximize"
                 onClick={() => windowControls.onMaximize?.()}
               >
-                □
+                <svg width="11" height="11" viewBox="0 0 12 12">
+                  <rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
+                </svg>
               </button>
               <button
                 type="button"
-                className="ghost-btn mc-win-btn mc-win-close"
+                className="mc-win-btn mc-win-close"
                 title="Close"
+                aria-label="Close"
                 onClick={() => windowControls.onClose?.()}
               >
-                ✕
+                <svg width="11" height="11" viewBox="0 0 12 12">
+                  <line x1="2.5" y1="2.5" x2="9.5" y2="9.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                  <line x1="9.5" y1="2.5" x2="2.5" y2="9.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                </svg>
               </button>
             </div>
           ) : null}

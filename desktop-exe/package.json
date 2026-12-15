@@ -7,6 +7,9 @@
     "start": "electron .",
     "dist": "electron-builder --win --x64"
   },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
   "devDependencies": {
     "electron-builder": "^25.0.0",
     "electron": "^33.0.0"
@@ -22,6 +25,13 @@
       "output": "dist",
       "buildResources": "build"
     },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "NikolaosKarakatsoulis",
+        "repo": "Miscord"
+      }
+    ],
     "files": [
       "main.js",
       "preload.js",
