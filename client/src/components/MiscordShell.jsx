@@ -152,27 +152,43 @@ export default function MiscordShell({
           </nav>
         </div>
 
-        <div className="no-drag" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <span style={{ fontSize: 12, color: "#e2e8f0" }}>
-            {currentUser?.username || "User"}
-          </span>
+        <div className="no-drag" style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <button
             type="button"
-            className="ghost-btn"
+            className="mc-user-chip"
+            onClick={() => onOpenSettings?.()}
+            title="Profile & User Settings"
+          >
+            {currentUser?.avatar_url ? (
+              <img src={currentUser.avatar_url} alt={currentUser.username || "User"} className="mc-user-avatar" />
+            ) : (
+              <span
+                className="mc-user-avatar"
+                style={{ backgroundColor: currentUser?.avatar_color || "#5865f2" }}
+              >
+                {getInitials(currentUser?.username || "User")}
+              </span>
+            )}
+            <span className="mc-user-meta">
+              <span className="mc-user-name">{currentUser?.username || "User"}</span>
+              <span className="mc-user-sub">Profile Settings</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="ghost-btn mc-srv-custom-btn"
             onClick={() => {
               onOpenCustomize?.();
               setCustomizeOpen((v) => !v);
             }}
           >
-            Customize
+            <span className="mc-btn-title">Customize</span>
+            <span className="mc-btn-sub">Customize Server</span>
           </button>
-          {onOpenSettings ? (
-            <button type="button" className="ghost-btn" onClick={onOpenSettings}>
-              Settings
-            </button>
-          ) : null}
+
           {windowControls ? (
-            <div style={{ display: "flex", gap: 4, marginLeft: 4 }}>
+            <div style={{ display: "flex", gap: 4, marginLeft: 2 }}>
               <button type="button" className="ghost-btn" onClick={windowControls.onMinimize}>—</button>
               <button type="button" className="ghost-btn" onClick={windowControls.onMaximize}>□</button>
               <button type="button" className="ghost-btn" onClick={windowControls.onClose}>✕</button>

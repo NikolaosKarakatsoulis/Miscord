@@ -14,6 +14,10 @@ export const DEFAULT_UI_CONFIG = {
 
 const STORAGE_KEY = "miscord.uiConfig.v1";
 
+function getStorageKey(userId) {
+  return userId ? `${STORAGE_KEY}:${userId}` : STORAGE_KEY;
+}
+
 export function safeParseJson(raw, fallback) {
   if (!raw || typeof raw !== "string") return fallback;
   try {
@@ -24,8 +28,13 @@ export function safeParseJson(raw, fallback) {
   }
 }
 
-export function loadUiStore() {
-  const raw = typeof window !== "undefined" ? window.localStorage.getItem(STORAGE_KEY) : null;
+export function loadUiStore(userId) {
+  if (typeof window === "undefined") {
+    return { global: { ...DEFAULT_UI_CONFIG }, byHub: {} };
+  }
+  const raw =
+    window.localStorage.getItem(getStorageKey(userId)) ||
+    (userId ? window.localStorage.getItem(STORAGE_KEY) : null);
   const parsed = safeParseJson(raw, {});
   return {
     global: { ...DEFAULT_UI_CONFIG, ...(parsed.global || {}) },
@@ -33,10 +42,12 @@ export function loadUiStore() {
   };
 }
 
-export function saveUiStore(store) {
+export function saveUiStore(store, userId) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    const serialized = JSON.stringify(store);
+    window.localStorage.setItem(getStorageKey(userId), serialized);
+    window.localStorage.setItem(STORAGE_KEY, serialized);
   } catch {
     // Αγνοούμε quota/privacy errors
   }
