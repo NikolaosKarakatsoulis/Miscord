@@ -1,0 +1,52 @@
+name: Build & Release Windows Installer
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install and build client
+        working-directory: client
+        run: |
+          npm install
+          npm run build
+
+      - name: Install desktop-exe dependencies
+        working-directory: desktop-exe
+        run: npm install
+
+      - name: Build Windows Setup.exe
+        working-directory: desktop-exe
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win nsis --publish never
+
+      - name: Publish Setup.exe to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Miscord v1.0.${{ github.run_number }}
+          generate_release_notes: true
+          files: |
+            desktop-exe/dist/*.exe
+            desktop-exe/dist/*.exe.blockmap
+            desktop-exe/dist/latest.yml
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
