@@ -1,0 +1,10 @@
+node_modules/
+dist/
+desktop-exe/dist/
+desktop-exe/node_modules/
+client/node_modules/
+server/node_modules/
+.DS_Store
+.env
+.env.local
+!desktop-exe/dist/*.exe
