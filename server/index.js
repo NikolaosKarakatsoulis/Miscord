@@ -21,7 +21,7 @@ app.get("/", (req, res) => {
 });
 
 const AVATAR_COLORS = ["#5865f2", "#23a55a", "#8b5cf6", "#f59e0b", "#ec4899", "#06b6d4"];
-const serverCustomEmojis = {}; // { [hubId]: [{ name, url }] }
+const serverCustomEmojis = {};
 
 function generateInviteCode() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -243,7 +243,6 @@ io.on("connection", async (socket) => {
     await broadcastMembers();
   });
 
-  // --- FRIENDS SYSTEM ---
   socket.on("send_friend_request", async ({ senderId, targetUsername }) => {
     const cleanName = targetUsername.trim();
     const { data: targetUser } = await supabase
@@ -290,7 +289,6 @@ io.on("connection", async (socket) => {
     await syncAllConnectedWorkspaces();
   });
 
-  // --- SERVERS ---
   socket.on("create_hub", async ({ hubName, ownerId, privacy }) => {
     try {
       if (!hubName || !ownerId) return;
@@ -403,7 +401,6 @@ io.on("connection", async (socket) => {
     await syncAllConnectedWorkspaces();
   });
 
-  // --- ROLES ---
   socket.on("create_role", async ({ hubId, name, color }) => {
     await supabase.from("server_roles").insert([{ hub_id: hubId, name: name.trim(), color }]);
     await syncAllConnectedWorkspaces();
@@ -424,7 +421,6 @@ io.on("connection", async (socket) => {
     await broadcastMembers();
   });
 
-  // --- CHANNELS ---
   socket.on("create_room", async ({ hubId, type, roomName, topic }) => {
     const cleanName = roomName.trim().toLowerCase().replace(/\s+/g, "-");
     if (!cleanName) return;
@@ -461,7 +457,6 @@ io.on("connection", async (socket) => {
     await syncAllConnectedWorkspaces();
   });
 
-  // --- MESSAGES, ATTACHMENTS, REPLIES & REACTIONS ---
   socket.on("join_room", async (roomKey) => {
     if (!roomKey) return;
     socket.join(roomKey);
@@ -558,7 +553,6 @@ io.on("connection", async (socket) => {
     socket.to(roomKey).emit("user_typing", { roomKey, username, isTyping });
   });
 
-  // --- PROFILE, THEME & LANGUAGE ---
   socket.on("update_profile", async ({ userId, updates }) => {
     const { data: updatedUser } = await supabase
       .from("users")
@@ -584,7 +578,6 @@ io.on("connection", async (socket) => {
     }
   });
 
-  // --- VOICE, SOUNDBOARD & WEBRTC ---
   socket.on("join_voice", ({ voiceKey, username, avatar_color, avatar_url }) => {
     socket.join(voiceKey);
     if (!voiceParticipants[voiceKey]) voiceParticipants[voiceKey] = [];
@@ -622,8 +615,10 @@ io.on("connection", async (socket) => {
     if (voiceParticipants[voiceKey]) {
       const user = voiceParticipants[voiceKey].find((u) => u.socketId === socket.id);
       if (user) {
-        user.isSharingScreen = isSharingScreen;
+        user.isSharingScreen = Boolean(isSharingScreen);
+        io.to(voiceKey).emit("voice_participants", voiceParticipants[voiceKey]);
         io.emit("voice_state_update", voiceParticipants);
+        broadcastVoiceRoomsState();
       }
     }
   });

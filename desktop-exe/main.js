@@ -250,6 +250,8 @@ function openScreenPicker() {
   });
 }
 
+ipcMain.handle("get-app-version", () => app.getVersion());
+
 ipcMain.handle("get-screen-sources", async () => {
   const sources = await desktopCapturer.getSources({
     types: ["screen", "window"],

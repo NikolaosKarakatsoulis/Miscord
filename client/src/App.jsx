@@ -7,9 +7,17 @@ import {
   MinimalEmojiGlyph,
   renderTextWithMinimalEmojis,
 } from "./components/MinimalEmojis";
+import {
+  STREAM_QUALITY_PRESETS,
+  getStreamPreferences,
+  setStreamPreset,
+  applyStreamBitrate,
+  toggleStreamFullscreen,
+} from "./streamMedia";
 import "./styles/miscord-custom.css";
 
 const SERVER_URL = import.meta.env.VITE_SERVER_URL || "http://localhost:3001";
+const APP_VERSION = import.meta.env.VITE_APP_VERSION || "dev";
 const socket = io.connect(SERVER_URL);
 
 const SOUNDBOARD_CLIPS = [
@@ -30,7 +38,6 @@ const TRANSLATIONS = {
     createServer: "Create a Server",
     serverName: "SERVER NAME",
     serverSettings: "Server Settings",
-    serverDescription: "Server description / MOTD",
     cancel: "Cancel",
     create: "Create",
     close: "Close",
@@ -51,8 +58,6 @@ const TRANSLATIONS = {
     streamQuality: "Screen Share Resolution & FPS",
     desktopNotifs: "Windows PC Desktop Notifications",
     mentionOnlyMuted: "Notify on @mention even when server is muted",
-    muteServer: "Mute Server",
-    unmuteServer: "Unmute Server",
     kickMember: "Kick from Server",
     deleteChannel: "Delete Channel",
     profileCreated: "Profile created:",
@@ -86,7 +91,6 @@ const TRANSLATIONS = {
     createServer: "Δημιουργία Server",
     serverName: "ΟΝΟΜΑ SERVER",
     serverSettings: "Ρυθμίσεις Server",
-    serverDescription: "Περιγραφή server",
     cancel: "Ακύρωση",
     create: "Δημιουργία",
     close: "Κλείσιμο",
@@ -107,8 +111,6 @@ const TRANSLATIONS = {
     streamQuality: "Ανάλυση & FPS για Screen Share",
     desktopNotifs: "Ειδοποιήσεις στα Windows (PC Notifications)",
     mentionOnlyMuted: "Ειδοποίηση σε @tag ακόμα κι αν ο server είναι mute",
-    muteServer: "Mute Server",
-    unmuteServer: "Unmute Server",
     kickMember: "Αποβολή (Kick)",
     deleteChannel: "Διαγραφή Καναλιού",
     profileCreated: "Δημιουργία προφίλ:",
@@ -419,8 +421,8 @@ function AvatarBadge({ user, size = 30, status, speaking = false }) {
   );
 }
 
-// Remote Screen Share / Camera Viewer with Fullscreen & Theatre Mode (works on PC & iPhone!)
 function RemoteStreamTile({ stream, label, volume = 1, muted = false }) {
+  const containerRef = useRef(null);
   const videoRef = useRef(null);
   const [theatreMode, setTheatreMode] = useState(false);
 
@@ -440,23 +442,17 @@ function RemoteStreamTile({ stream, label, volume = 1, muted = false }) {
     }
   }, [volume, muted]);
 
-  const handleFullscreen = () => {
-    const el = videoRef.current;
-    if (!el) {
-      setTheatreMode((v) => !v);
-      return;
-    }
-    if (el.requestFullscreen) {
-      el.requestFullscreen().catch(() => setTheatreMode((v) => !v));
-    } else if (el.webkitEnterFullscreen) {
-      el.webkitEnterFullscreen();
-    } else {
-      setTheatreMode((v) => !v);
-    }
+  const handleFullscreen = async () => {
+    await toggleStreamFullscreen(containerRef.current, {
+      isFallbackFullscreen: theatreMode,
+      setFallbackFullscreen: setTheatreMode,
+      videoEl: videoRef.current,
+    });
   };
 
   return (
     <div
+      ref={containerRef}
       className="mc-media-tile"
       style={
         theatreMode
@@ -512,6 +508,8 @@ function RemoteStreamTile({ stream, label, volume = 1, muted = false }) {
 }
 
 function AppContent() {
+  const initialStreamPrefs = getStreamPreferences();
+
   const [currentUser, setCurrentUser] = useState(() => safeJsonParse(localStorage.getItem("miscord_user"), null));
   const [authMode, setAuthMode] = useState("login");
   const [email, setEmail] = useState("");
@@ -520,6 +518,7 @@ function AppContent() {
   const [authError, setAuthError] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
 
+  const [desktopVersion, setDesktopVersion] = useState(APP_VERSION);
   const [myHubs, setMyHubs] = useState([]);
   const [discoverHubs, setDiscoverHubs] = useState([]);
   const [friendIds, setFriendIds] = useState([]);
@@ -537,7 +536,6 @@ function AppContent() {
     () => localStorage.getItem("mc_desktop_notifs") !== "false"
   );
 
-  // Chat, Attachments, Replies, Reactions, Typing & Lightbox
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState([]);
   const [pendingAttachment, setPendingAttachment] = useState(null);
@@ -556,7 +554,6 @@ function AppContent() {
   const [pollQuestion, setPollQuestion] = useState("");
   const [pollOptionsText, setPollOptionsText] = useState("Yes, No");
 
-  // Server Modal + Roles + Custom Server Emojis
   const [showServerModal, setShowServerModal] = useState(false);
   const [editServerName, setEditServerName] = useState("");
   const [editServerPrivacy, setEditServerPrivacy] = useState("private");
@@ -582,7 +579,6 @@ function AppContent() {
   const [createRoomModal, setCreateRoomModal] = useState({ open: false, type: "text" });
   const [newRoomName, setNewRoomName] = useState("");
 
-  // Settings Modal + Live Mic Monitor + Audio/Video Devices
   const [showUserSettings, setShowUserSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState("profile");
   const [editUsername, setEditUsername] = useState("");
@@ -602,8 +598,9 @@ function AppContent() {
   const [selectedMicId, setSelectedMicId] = useState(() => localStorage.getItem("mc_mic_id") || "");
   const [selectedSpeakerId, setSelectedSpeakerId] = useState(() => localStorage.getItem("mc_speaker_id") || "");
   const [selectedCameraId, setSelectedCameraId] = useState(() => localStorage.getItem("mc_camera_id") || "");
-  const [streamRes, setStreamRes] = useState(() => localStorage.getItem("mc_stream_res") || "1080p");
-  const [streamFps, setStreamFps] = useState(() => Number(localStorage.getItem("mc_stream_fps") || 60));
+  const [streamPresetKey, setStreamPresetKey] = useState(initialStreamPrefs.preset || "1080p");
+  const [streamRes, setStreamRes] = useState(`${initialStreamPrefs.height}p`);
+  const [streamFps, setStreamFps] = useState(initialStreamPrefs.fps || 60);
   const [vadThreshold, setVadThreshold] = useState(() => Number(localStorage.getItem("mc_vad_threshold") || 18));
   const [voiceInputMode, setVoiceInputMode] = useState(() => localStorage.getItem("mc_voice_mode") || "vad");
   const [pttKey, setPttKey] = useState(() => localStorage.getItem("mc_ptt_key") || "KeyV");
@@ -614,11 +611,10 @@ function AppContent() {
 
   const [inspectedMember, setInspectedMember] = useState(null);
 
-  // Voice, Remote Video/Screen Streams, User Volume Boost, Soundboard, Screen Share & Camera
   const [activeVoiceKey, setActiveVoiceKey] = useState(null);
   const [voiceParticipants, setVoiceParticipants] = useState([]);
   const [voiceRoomsMap, setVoiceRoomsMap] = useState({});
-  const [remoteVideoStreams, setRemoteVideoStreams] = useState({}); // { [socketId]: MediaStream }
+  const [remoteVideoStreams, setRemoteVideoStreams] = useState({});
   const [userVolumes, setUserVolumes] = useState({});
   const [showSoundboard, setShowSoundboard] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -635,7 +631,7 @@ function AppContent() {
   const screenPreviewRef = useRef(null);
   const cameraPreviewRef = useRef(null);
   const peersRef = useRef({});
-  const videoSendersRef = useRef({}); // { [socketId]: RTCRtpSender[] }
+  const videoSendersRef = useRef({});
   const activeVoiceKeyRef = useRef(null);
   const currentRoomKeyRef = useRef(null);
   const typingTimeoutRef = useRef(null);
@@ -659,6 +655,12 @@ function AppContent() {
       : activeHub && activeRoomName
       ? `${activeHub.id}:${activeRoomName}`
       : null;
+
+  useEffect(() => {
+    window.miscordDesktop?.getAppVersion?.().then((v) => {
+      if (v) setDesktopVersion(v);
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     currentRoomKeyRef.current = currentRoomKey;
@@ -806,7 +808,6 @@ function AppContent() {
     } catch {}
   };
 
-  // Helper: Renegotiate WebRTC connection when Screen Share or Camera starts/stops mid-call
   const renegotiatePeer = async (targetSocketId, pc) => {
     try {
       const offer = await pc.createOffer();
@@ -819,6 +820,14 @@ function AppContent() {
     const activeMediaStream = screenStreamRef.current || cameraStreamRef.current;
     const newVideoTrack = activeMediaStream?.getVideoTracks()[0] || null;
     const newAudioTrack = activeMediaStream?.getAudioTracks()[0] || null;
+    const prefs = getStreamPreferences();
+
+    if (activeVoiceKeyRef.current) {
+      socket.emit("screen_share_state", {
+        voiceKey: activeVoiceKeyRef.current,
+        isSharingScreen: Boolean(screenStreamRef.current),
+      });
+    }
 
     for (const [targetSocketId, pc] of Object.entries(peersRef.current)) {
       const senders = pc.getSenders();
@@ -832,7 +841,6 @@ function AppContent() {
         pc.addTrack(newVideoTrack, activeMediaStream);
       }
 
-      // Ήχος ταινίας από Screen Share
       const prevAudioSenders = videoSendersRef.current[targetSocketId] || [];
       prevAudioSenders.forEach((s) => {
         try { pc.removeTrack(s); } catch {}
@@ -846,6 +854,7 @@ function AppContent() {
         } catch {}
       }
 
+      await applyStreamBitrate(pc, prefs.maxBitrate);
       await renegotiatePeer(targetSocketId, pc);
     }
   };
@@ -935,7 +944,6 @@ function AppContent() {
     const createPeer = (targetSocketId, initiator) => {
       if (peersRef.current[targetSocketId]) return peersRef.current[targetSocketId];
       const pc = new RTCPeerConnection(ICE_CONFIG);
-      // Εξασφαλίζει ότι iPhone / Safari & Chrome δέχονται πάντα εισερχόμενο Screen Share / Camera
       try {
         pc.addTransceiver("video", { direction: "sendrecv" });
       } catch {}
@@ -947,7 +955,6 @@ function AppContent() {
         });
       }
 
-      // If we are already sharing screen or camera when a new peer joins, attach those tracks too!
       const activeMediaStream = screenStreamRef.current || cameraStreamRef.current;
       if (activeMediaStream) {
         const added = [];
@@ -967,11 +974,22 @@ function AppContent() {
         const incomingStream = event.streams?.[0] || new MediaStream([event.track]);
 
         if (event.track.kind === "video") {
+          const mediaStream = new MediaStream(incomingStream.getTracks());
           setRemoteVideoStreams((prev) => ({
             ...prev,
-            [targetSocketId]: new MediaStream(incomingStream.getTracks()),
+            [targetSocketId]: mediaStream,
           }));
           setStageMinimized(false);
+
+          event.track.onmute = () => {
+            if (!event.track.readyState || event.track.readyState === "ended") {
+              setRemoteVideoStreams((prev) => {
+                const copy = { ...prev };
+                delete copy[targetSocketId];
+                return copy;
+              });
+            }
+          };
 
           event.track.onended = () => {
             setRemoteVideoStreams((prev) => {
@@ -1013,7 +1031,6 @@ function AppContent() {
       setVoiceParticipants(safeList);
       const activeIds = new Set(safeList.map((p) => p.socketId));
 
-      // Clean up streams from disconnected participants
       setRemoteVideoStreams((prev) => {
         const next = {};
         Object.keys(prev).forEach((sid) => {
@@ -1432,6 +1449,7 @@ function AppContent() {
     setIsCameraOn(false);
 
     if (activeVoiceKeyRef.current) {
+      socket.emit("screen_share_state", { voiceKey: activeVoiceKeyRef.current, isSharingScreen: false });
       socket.emit("leave_voice", activeVoiceKeyRef.current);
       playCallTone("leave", currentUser?.sound_effects !== false);
     }
@@ -1518,10 +1536,13 @@ function AppContent() {
       return;
     }
     try {
-      const height = streamRes === "720p" ? 720 : 1080;
-      const width = streamRes === "720p" ? 1280 : 1920;
+      const prefs = getStreamPreferences();
       const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: streamFps } },
+        video: {
+          width: { ideal: prefs.width },
+          height: { ideal: prefs.height },
+          frameRate: { ideal: prefs.fps, max: prefs.fps },
+        },
         audio: true,
       });
       screenStreamRef.current = stream;
@@ -1822,7 +1843,9 @@ function AppContent() {
                           <div key={p.socketId || idx} style={{ display: "flex", flexDirection: "column", gap: 3 }}>
                             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                               <AvatarBadge user={p} size={22} />
-                              <span style={{ fontSize: 11.5, flex: 1 }}>{p.username}</span>
+                              <span style={{ fontSize: 11.5, flex: 1 }}>
+                                {p.username} {p.isSharingScreen ? "🖥️" : ""}
+                              </span>
                               <span style={{ fontSize: 10, color: theme.muted }}>{vol}%</span>
                             </div>
                             <input
@@ -2016,7 +2039,6 @@ function AppContent() {
         </div>
       </div>
 
-      {/* Live Screen Share & Camera Stage (Local + Remote Streams with Theatre & Fullscreen) */}
       {hasAnyActiveStage && (
         <div className="mc-media-stage">
           <div className="mc-media-stage-header">
@@ -3113,7 +3135,21 @@ function AppContent() {
         <div className="miscord-modal-backdrop" onClick={() => { setCapturingPttKey(false); setShowUserSettings(false); }}>
           <div className="miscord-modal" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <h3 style={{ margin: 0 }}>{t.userSettings}</h3>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <h3 style={{ margin: 0 }}>{t.userSettings}</h3>
+                <span
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 700,
+                    padding: "2px 8px",
+                    borderRadius: 999,
+                    background: "rgba(88, 101, 242, 0.25)",
+                    color: "#c7d2fe",
+                  }}
+                >
+                  v{desktopVersion}
+                </span>
+              </div>
               <button type="button" className="miscord-btn" onClick={() => { setCapturingPttKey(false); setShowUserSettings(false); }}>
                 {t.close}
               </button>
@@ -3317,31 +3353,22 @@ function AppContent() {
                   </div>
                   <div>
                     <div style={{ fontSize: 11, color: theme.muted, marginBottom: 4 }}>{t.streamQuality}</div>
-                    <div style={{ display: "flex", gap: 6 }}>
-                      <select
-                        className="miscord-input"
-                        value={streamRes}
-                        onChange={(e) => {
-                          setStreamRes(e.target.value);
-                          localStorage.setItem("mc_stream_res", e.target.value);
-                        }}
-                      >
-                        <option value="1080p">1080p</option>
-                        <option value="720p">720p</option>
-                      </select>
-                      <select
-                        className="miscord-input"
-                        value={streamFps}
-                        onChange={(e) => {
-                          const fps = Number(e.target.value);
-                          setStreamFps(fps);
-                          localStorage.setItem("mc_stream_fps", String(fps));
-                        }}
-                      >
-                        <option value={60}>60 FPS</option>
-                        <option value={30}>30 FPS</option>
-                      </select>
-                    </div>
+                    <select
+                      className="miscord-input"
+                      value={streamPresetKey}
+                      onChange={(e) => {
+                        const prefs = setStreamPreset(e.target.value);
+                        setStreamPresetKey(prefs.preset);
+                        setStreamRes(`${prefs.height}p`);
+                        setStreamFps(prefs.fps);
+                      }}
+                    >
+                      {Object.entries(STREAM_QUALITY_PRESETS).map(([key, preset]) => (
+                        <option key={key} value={key}>
+                          {preset.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 
@@ -3470,7 +3497,7 @@ function AppContent() {
                     className="miscord-btn"
                     onClick={() => window.miscordDesktop.checkForUpdates()}
                   >
-                    {t.checkUpdates}
+                    {t.checkUpdates} (v{desktopVersion})
                   </button>
                 )}
               </>

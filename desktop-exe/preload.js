@@ -4,6 +4,7 @@ const windowControl = (action) => ipcRenderer.send("window-control", action);
 
 contextBridge.exposeInMainWorld("miscordDesktop", {
   isDesktop: true,
+  getAppVersion: () => ipcRenderer.invoke("get-app-version"),
   getScreenSources: () => ipcRenderer.invoke("get-screen-sources"),
   selectScreenSource: (sourceId) => ipcRenderer.send("select-screen-source", sourceId),
   setVoiceSpeaking: (payload) => ipcRenderer.send("set-voice-speaking", payload),
