@@ -11,6 +11,10 @@
     "electron-builder": "^25.0.0",
     "electron": "^33.0.0"
   },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/NikolaosKarakatsoulis/Miscord.git"
+  },
   "build": {
     "appId": "com.miscord.desktop",
     "productName": "Miscord",
