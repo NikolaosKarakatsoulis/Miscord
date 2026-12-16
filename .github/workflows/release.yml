@@ -19,6 +19,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Bump desktop version
         id: bump
@@ -30,7 +32,8 @@ jobs:
           $parts[2] = [int]$parts[2] + 1
           $newVersion = "$($parts[0]).$($parts[1]).$($parts[2])"
           $pkg.version = $newVersion
-          $pkg | ConvertTo-Json -Depth 10 | Set-Content $pkgPath -Encoding utf8
+          $json = $pkg | ConvertTo-Json -Depth 10
+          [System.IO.File]::WriteAllText((Resolve-Path $pkgPath), $json)
           echo "NEW_VERSION=$newVersion" >> $env:GITHUB_ENV
           echo "version=$newVersion" >> $env:GITHUB_OUTPUT
 
@@ -41,6 +44,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add desktop-exe/package.json
           git commit -m "chore(desktop): bump version to v$env:NEW_VERSION [skip ci]"
+          git pull origin main --rebase
           git push
 
       - name: Setup Node.js
@@ -64,4 +68,4 @@ jobs:
         working-directory: desktop-exe
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --win nsis --publish always
+        run: npx electron-builder --win nsis --publish always -c.publish.releaseType=release
