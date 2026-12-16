@@ -735,6 +735,13 @@ function RemoteStreamTile({ stream, label, volume = 1, muted = false, clipSecond
     el.volume = Math.max(0, Math.min(1, volume));
     el.play().catch(() => {});
 
+    const vTrack = stream.getVideoTracks()[0];
+    if (vTrack) {
+      vTrack.onmute = () => {
+        if (el) el.srcObject = null;
+      };
+    }
+
     clipRecRef.current = createRollingClipRecorder(stream, clipSeconds);
     return () => {
       clipRecRef.current?.stop();
@@ -748,6 +755,20 @@ function RemoteStreamTile({ stream, label, volume = 1, muted = false, clipSecond
     el.muted = muted;
     el.volume = Math.max(0, Math.min(1, volume));
   }, [volume, muted]);
+
+  const handleFullscreen = async () => {
+    const el = videoRef.current;
+    if (!el) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (el.requestFullscreen) {
+        await el.requestFullscreen();
+      } else if (el.webkitEnterFullscreen) {
+        el.webkitEnterFullscreen();
+      }
+    } catch {}
+  };
 
   const handlePip = async () => {
     const el = videoRef.current;
@@ -767,7 +788,7 @@ function RemoteStreamTile({ stream, label, volume = 1, muted = false, clipSecond
 
   return (
     <div className="mc-media-tile">
-      <video ref={videoRef} autoPlay playsInline />
+      <video ref={videoRef} autoPlay playsInline onDoubleClick={handleFullscreen} />
       <span className="mc-media-badge">{label}</span>
       <div className="mc-media-tile-tools">
         <button
@@ -780,6 +801,15 @@ function RemoteStreamTile({ stream, label, volume = 1, muted = false, clipSecond
           }}
         >
           Clip {clipSeconds}s
+        </button>
+        <button
+          type="button"
+          className="miscord-btn"
+          style={{ padding: "2px 7px", fontSize: 10, background: "rgba(0,0,0,0.75)" }}
+          title="Fullscreen"
+          onClick={handleFullscreen}
+        >
+          Full
         </button>
         <button
           type="button"
@@ -1637,7 +1667,16 @@ useEffect(() => {
         }
       });
     };
-
+    const onScreenShareState = ({ socketId, isSharingScreen: peerSharing }) => {
+  if (!peerSharing && socketId) {
+    setRemoteVideoStreams((prev) => {
+      if (!prev[socketId]) return prev;
+      const copy = { ...prev };
+      delete copy[socketId];
+      return copy;
+    });
+  }
+};
     const onVoiceOffer = async ({ from, offer }) => {
       if (!activeVoiceKeyRef.current) return;
       const pc = createPeer(from, false);
@@ -1684,12 +1723,14 @@ useEffect(() => {
     socket.on("soundboard_triggered", onSoundboard);
     socket.on("profile_updated", onProfileUpdated);
     socket.on("voice_participants", onVoiceParticipants);
+    socket.on("screen_share_state", onScreenShareState);
     socket.on("voice_offer", onVoiceOffer);
     socket.on("voice_answer", onVoiceAnswer);
     socket.on("voice_ice", onVoiceIce);
     socket.on("voice_rooms_state", onVoiceRoomsState);
 
     return () => {
+      socket.off("screen_share_state", onScreenShareState);
       socket.off("voice_rooms_state", onVoiceRoomsState);
       socket.off("workspace_sync", onWorkspaceSync);
       socket.off("toast_notification", onToast);
