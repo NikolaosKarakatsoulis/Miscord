@@ -949,6 +949,13 @@ function VoiceWhiteboardModal({ open, onClose, board, onStroke, onNotesChange, o
 function AppContent() {
   const [appVersion, setAppVersion] = useState("");
 const [updateInfo, setUpdateInfo] = useState({ status: "idle", message: "", percent: 0 });
+{updateInfo.message && (
+  <div style={{ fontSize: 11.5, color: "#a5b4fc", marginTop: -4 }}>
+    {updateInfo.status === "downloading"
+      ? `Downloading update... ${Math.round(updateInfo.percent || 0)}%`
+      : updateInfo.message}
+  </div>
+)}
 
 useEffect(() => {
   const desktop = window.miscordDesktop;

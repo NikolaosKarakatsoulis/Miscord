@@ -120,7 +120,30 @@ function setupAutoUpdater() {
   autoUpdater.on("update-available", (info) => {
     sendUpdaterStatus("available", { version: info?.version || "" });
   });
+  
+autoUpdater.on("update-available", (info) => {
+  mainWindow?.webContents.send("update-status", { status: "available", version: info.version });
+  if (Notification.isSupported()) {
+    new Notification({
+      title: "Miscord Update",
+      body: `Βρέθηκε νέα έκδοση v${info.version} και κατεβαίνει...`,
+    }).show();
+  }
+});
 
+autoUpdater.on("update-downloaded", (info) => {
+  mainWindow?.webContents.send("update-status", { status: "downloaded", version: info.version });
+  if (Notification.isSupported()) {
+    const notif = new Notification({
+      title: "Miscord — Έτοιμο για Ενημέρωση",
+      body: `Η έκδοση v${info.version} κατέβηκε! Κάνε κλικ για επανεκκίνηση.`,
+    });
+    notif.on("click", () => {
+      autoUpdater.quitAndInstall(false, true);
+    });
+    notif.show();
+  }
+});
   autoUpdater.on("update-not-available", () => {
     sendUpdaterStatus("not-available");
   });
