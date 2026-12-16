@@ -22,46 +22,141 @@ export async function startScreenShareStream(prefs = getStreamPreferences()) {
       height: { ideal: prefs.height },
       frameRate: { ideal: prefs.fps },
     },
-    audio: true,
+    audio: {
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+      sampleRate: 48000,
+    },
   });
 }
 
 export async function applyStreamBitrate(pc, maxBitrate = 6000000) {
   try {
-    const sender = pc.getSenders().find((s) => s.track?.kind === "video");
-    if (!sender) return;
-    const params = sender.getParameters();
-    if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
-    params.encodings[0].maxBitrate = maxBitrate;
-    await sender.setParameters(params);
+    const videoSender = pc.getSenders().find((s) => s.track?.kind === "video");
+    if (videoSender) {
+      const vParams = videoSender.getParameters();
+      if (!vParams.encodings || vParams.encodings.length === 0) vParams.encodings = [{}];
+      vParams.encodings[0].maxBitrate = maxBitrate;
+      await videoSender.setParameters(vParams);
+    }
+
+    const audioSender = pc.getSenders().find((s) => s.track?.kind === "audio");
+    if (audioSender) {
+      const aParams = audioSender.getParameters();
+      if (!aParams.encodings || aParams.encodings.length === 0) aParams.encodings = [{}];
+      aParams.encodings[0].maxBitrate = 128000;
+      await audioSender.setParameters(aParams);
+    }
   } catch {}
 }
 
-export function createNoiseSuppressedAudioStream(rawStream) {
+export function createNoiseSuppressedAudioStream(rawStream, options = {}) {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return rawStream;
-    const ctx = new AudioCtx();
+
+    // Ενίσχυση hardware constraints στο raw audio track αν υποστηρίζονται
+    const audioTrack = rawStream.getAudioTracks()[0];
+    if (audioTrack?.applyConstraints) {
+      audioTrack
+        .applyConstraints({
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          sampleRate: 48000,
+          channelCount: 1,
+        })
+        .catch(() => {});
+    }
+
+    const ctx = new AudioCtx({ sampleRate: 48000, latencyHint: "interactive" });
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+
     const source = ctx.createMediaStreamSource(rawStream);
 
+    // 1. Sub-bass & PC fan/AC rumble cut (< 90Hz)
     const highpass = ctx.createBiquadFilter();
     highpass.type = "highpass";
-    highpass.frequency.value = 95;
+    highpass.frequency.value = 90;
+    highpass.Q.value = 0.85;
 
+    // 2. Μείωση "μπουκώματος" (boxiness) γύρω στα 250Hz
+    const deMud = ctx.createBiquadFilter();
+    deMud.type = "peaking";
+    deMud.frequency.value = 250;
+    deMud.Q.value = 1.4;
+    deMud.gain.value = -2.5;
+
+    // 3. Καθαρότητα & ευκρίνεια φωνής (Vocal Presence 3.2kHz)
+    const vocalPresence = ctx.createBiquadFilter();
+    vocalPresence.type = "peaking";
+    vocalPresence.frequency.value = 3200;
+    vocalPresence.Q.value = 1.1;
+    vocalPresence.gain.value = 3.0;
+
+    // 4. Κόψιμο ηλεκτρονικού θορύβου / hiss (> 12kHz)
+    const lowpass = ctx.createBiquadFilter();
+    lowpass.type = "lowpass";
+    lowpass.frequency.value = 12000;
+    lowpass.Q.value = 0.7;
+
+    // 5. Dynamic Noise Gate (κόβει πληκτρολόγιο / θορύβους δωματίου όταν δεν μιλάς)
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    analyser.smoothingTimeConstant = 0.6;
+    const freqData = new Uint8Array(analyser.frequencyBinCount);
+
+    const gateGain = ctx.createGain();
+    gateGain.gain.value = 1;
+
+    const gateThreshold = options.gateThreshold ?? 14; // 0-255 κλίμακα ενέργειας φωνής
+    let holdFrames = 0;
+    let stopped = false;
+
+    const updateGate = () => {
+      if (stopped) return;
+      analyser.getByteFrequencyData(freqData);
+      // Εστίαση στη ζώνη ανθρώπινης φωνής (bins 3 έως 45 -> ~280Hz - 4.2kHz)
+      let voiceEnergy = 0;
+      for (let i = 3; i <= 45; i++) voiceEnergy += freqData[i];
+      const avgVoice = voiceEnergy / 43;
+
+      if (avgVoice >= gateThreshold) {
+        holdFrames = 14; // κρατάει ανοιχτό ~230ms μετά το τέλος της λέξης για να μην κόβει καταλήξεις
+        gateGain.gain.setTargetAtTime(1.0, ctx.currentTime, 0.012);
+      } else if (holdFrames > 0) {
+        holdFrames--;
+      } else {
+        // Ρίχνει το θόρυβο περιβάλλοντος κατά ~97% αντί για απότομο mute
+        gateGain.gain.setTargetAtTime(0.03, ctx.currentTime, 0.06);
+      }
+      requestAnimationFrame(updateGate);
+    };
+    requestAnimationFrame(updateGate);
+
+    // 6. Smooth Vocal Compressor & Limiter (σταθερή ένταση χωρίς παραμόρφωση)
     const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = -32;
-    compressor.knee.value = 24;
-    compressor.ratio.value = 6;
-    compressor.attack.value = 0.003;
-    compressor.release.value = 0.15;
+    compressor.threshold.value = -26;
+    compressor.knee.value = 18;
+    compressor.ratio.value = 4.5;
+    compressor.attack.value = 0.004;
+    compressor.release.value = 0.14;
 
     const dest = ctx.createMediaStreamDestination();
+
     source.connect(highpass);
-    highpass.connect(compressor);
+    highpass.connect(deMud);
+    deMud.connect(vocalPresence);
+    vocalPresence.connect(lowpass);
+    lowpass.connect(analyser);
+    lowpass.connect(gateGain);
+    gateGain.connect(compressor);
     compressor.connect(dest);
 
     const processedStream = dest.stream;
     processedStream._cleanupNoiseFilter = () => {
+      stopped = true;
       ctx.close().catch(() => {});
       rawStream.getTracks().forEach((t) => t.stop());
     };

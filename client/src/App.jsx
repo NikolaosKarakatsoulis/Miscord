@@ -2222,9 +2222,16 @@ useEffect(() => {
     if (activeVoiceKeyRef.current === key) return;
     if (activeVoiceKeyRef.current) leaveVoiceRoom();
     try {
+      const baseAudio = {
+        noiseSuppression: Boolean(noiseSuppressionEnabled),
+        echoCancellation: true,
+        autoGainControl: true,
+        sampleRate: 48000,
+        channelCount: 1,
+      };
       const audioConstraints = selectedMicId
-        ? { deviceId: { exact: selectedMicId }, noiseSuppression: true, echoCancellation: true }
-        : { noiseSuppression: true, echoCancellation: true };
+        ? { ...baseAudio, deviceId: { exact: selectedMicId } }
+        : baseAudio;
       const rawStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints, video: false });
       const stream = noiseSuppressionEnabled ? createNoiseSuppressedAudioStream(rawStream) : rawStream;
       const mode = localStorage.getItem("mc_voice_mode") || "vad";
