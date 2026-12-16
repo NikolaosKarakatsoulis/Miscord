@@ -8,6 +8,7 @@ const {
   Menu,
   nativeImage,
   globalShortcut,
+  Notification,
 } = require("electron");
 const path = require("path");
 const { exec } = require("child_process");
@@ -17,6 +18,10 @@ const APP_URL = process.env.MISCORD_URL || "https://miscord-nine.vercel.app";
 const ICO_PATH = path.join(__dirname, "build", "icon.ico");
 const PNG_PATH = path.join(__dirname, "build", "icon.png");
 const PARTITION_NAME = "persist:miscord";
+
+if (process.platform === "win32") {
+  app.setAppUserModelId("com.miscord.desktop");
+}
 
 Menu.setApplicationMenu(null);
 
@@ -71,6 +76,22 @@ function getBaseTrayIcon() {
   return png.resize({ width: 16, height: 16 });
 }
 
+function showWindowsNotification(title, body, onClick) {
+  try {
+    if (!Notification.isSupported()) return;
+    const notif = new Notification({
+      title: title || "Miscord",
+      body: body || "",
+      icon: getWindowIconPath(),
+      silent: false,
+    });
+    if (typeof onClick === "function") {
+      notif.on("click", onClick);
+    }
+    notif.show();
+  } catch {}
+}
+
 function updateTrayVoiceState({ inCall, speaking }) {
   isInVoiceCall = Boolean(inCall);
   isSpeakingInCall = Boolean(speaking);
@@ -118,32 +139,14 @@ function setupAutoUpdater() {
   });
 
   autoUpdater.on("update-available", (info) => {
-    sendUpdaterStatus("available", { version: info?.version || "" });
+    const ver = info?.version || "";
+    sendUpdaterStatus("available", { version: ver });
+    showWindowsNotification(
+      "Miscord Update",
+      `Βρέθηκε νέα έκδοση v${ver} και κατεβαίνει...`
+    );
   });
-  
-autoUpdater.on("update-available", (info) => {
-  mainWindow?.webContents.send("update-status", { status: "available", version: info.version });
-  if (Notification.isSupported()) {
-    new Notification({
-      title: "Miscord Update",
-      body: `Βρέθηκε νέα έκδοση v${info.version} και κατεβαίνει...`,
-    }).show();
-  }
-});
 
-autoUpdater.on("update-downloaded", (info) => {
-  mainWindow?.webContents.send("update-status", { status: "downloaded", version: info.version });
-  if (Notification.isSupported()) {
-    const notif = new Notification({
-      title: "Miscord — Έτοιμο για Ενημέρωση",
-      body: `Η έκδοση v${info.version} κατέβηκε! Κάνε κλικ για επανεκκίνηση.`,
-    });
-    notif.on("click", () => {
-      autoUpdater.quitAndInstall(false, true);
-    });
-    notif.show();
-  }
-});
   autoUpdater.on("update-not-available", () => {
     sendUpdaterStatus("not-available");
   });
@@ -153,19 +156,29 @@ autoUpdater.on("update-downloaded", (info) => {
   });
 
   autoUpdater.on("update-downloaded", (info) => {
-    sendUpdaterStatus("downloaded", { version: info?.version || "" });
+    const ver = info?.version || "";
+    sendUpdaterStatus("downloaded", { version: ver });
+    showWindowsNotification(
+      "Miscord — Έτοιμο για Ενημέρωση",
+      `Η έκδοση v${ver} κατέβηκε! Κάνε κλικ για επανεκκίνηση.`,
+      () => {
+        isQuitting = true;
+        autoUpdater.quitAndInstall(false, true);
+      }
+    );
   });
 
   autoUpdater.on("error", (err) => {
     const raw = String(err?.message || "");
-    const cleanMsg = raw.includes("404")
-      ? "Η νέα έκδοση ετοιμάζεται ακόμα στο GitHub. Δοκίμασε σε 1-2 λεπτά."
-      : "Αδυναμία ελέγχου ενημερώσεων.";
+    let cleanMsg = `Αδυναμία ελέγχου ενημερώσεων (${raw.slice(0, 90)})`;
+    if (raw.includes("404") || raw.includes("latest.yml")) {
+      cleanMsg = "Το νέο release ετοιμάζεται ακόμα στο GitHub (λείπει το latest.yml). Δοκίμασε σε 2 λεπτά.";
+    }
     sendUpdaterStatus("error", { message: cleanMsg });
   });
 
   setTimeout(() => {
-    autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+    autoUpdater.checkForUpdates().catch(() => {});
   }, 4000);
 }
 
@@ -233,7 +246,7 @@ function createTray() {
     {
       label: "Έλεγχος για Ενημερώσεις",
       click: () => {
-        autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+        autoUpdater.checkForUpdates().catch(() => {});
       },
     },
     { type: "separator" },
@@ -397,7 +410,7 @@ ipcMain.on("set-voice-speaking", (_event, payload) => {
 });
 
 ipcMain.on("check-for-updates", () => {
-  autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+  autoUpdater.checkForUpdates().catch(() => {});
 });
 
 ipcMain.on("install-update", () => {
@@ -424,7 +437,6 @@ app.on("browser-window-created", (_event, win) => {
 });
 
 app.whenReady().then(() => {
-  const { Notification } = require("electron");
   const miscordSession = session.fromPartition(PARTITION_NAME);
 
   miscordSession.setPermissionRequestHandler((_webContents, permission, callback) => {
@@ -434,27 +446,19 @@ app.whenReady().then(() => {
     callback(false);
   });
 
-// 2. Προαιρετικό native Electron notification μέσω IPC (για Windows Action Center & ήχο)
-ipcMain.on("show-desktop-notification", (_event, { title, body }) => {
-  if (Notification.isSupported()) {
-    const notif = new Notification({
-      title: title || "Miscord",
-      body: body || "Νέο μήνυμα",
-      silent: false,
-    });
-    notif.on("click", () => {
+  ipcMain.on("show-desktop-notification", (_event, { title, body }) => {
+    showWindowsNotification(title || "Miscord", body || "Νέο μήνυμα", () => {
       if (mainWindow) {
         if (mainWindow.isMinimized()) mainWindow.restore();
         mainWindow.show();
         mainWindow.focus();
       }
     });
-    notif.show();
-  }
-  if (mainWindow && !mainWindow.isFocused()) {
-    mainWindow.flashFrame(true);
-  }
-});
+    if (mainWindow && !mainWindow.isFocused()) {
+      mainWindow.flashFrame(true);
+    }
+  });
+
   if (process.platform === "darwin" && app.dock) {
     const dockIcon = nativeImage.createFromPath(PNG_PATH);
     if (!dockIcon.isEmpty()) app.dock.setIcon(dockIcon);
