@@ -5165,69 +5165,6 @@ useEffect(() => {
           {toast.text}
         </div>
       )}
-      {window.miscordDesktop && (
-  <div
-    style={{
-      position: "fixed",
-      bottom: 16,
-      left: 16,
-      zIndex: 250,
-      display: "flex",
-      alignItems: "center",
-      gap: 8,
-      background: "#181a24",
-      border: "1px solid rgba(255,255,255,0.14)",
-      borderRadius: 10,
-      padding: "6px 10px",
-    }}
-  >
-    {appVersion && (
-      <span style={{ fontSize: 11, opacity: 0.6 }}>v{appVersion}</span>
-    )}
-
-    {updateInfo.status === "ready" ? (
-      <button
-        onClick={() => window.miscordDesktop.installUpdate()}
-        style={{
-          background: "#23a55a",
-          color: "#fff",
-          border: "none",
-          borderRadius: 6,
-          padding: "5px 10px",
-          fontSize: 12,
-          fontWeight: 600,
-          cursor: "pointer",
-        }}
-      >
-        Εγκατάσταση v{updateInfo.version} & Επανεκκίνηση
-      </button>
-    ) : (
-      <button
-        onClick={() => window.miscordDesktop.checkForUpdates()}
-        disabled={updateInfo.status === "checking" || updateInfo.status === "downloading"}
-        style={{
-          background: "rgba(255,255,255,0.08)",
-          color: "#fff",
-          border: "1px solid rgba(255,255,255,0.14)",
-          borderRadius: 6,
-          padding: "5px 10px",
-          fontSize: 12,
-          cursor: "pointer",
-        }}
-      >
-        {updateInfo.status === "checking"
-          ? "Έλεγχος..."
-          : updateInfo.status === "downloading"
-          ? `Λήψη ${updateInfo.percent || 0}%...`
-          : "Έλεγχος για Updates"}
-      </button>
-    )}
-
-    {updateInfo.message && updateInfo.status !== "ready" && (
-      <span style={{ fontSize: 11, opacity: 0.8 }}>{updateInfo.message}</span>
-    )}
-  </div>
-)}
     </>
   );
   

@@ -134,7 +134,11 @@ function setupAutoUpdater() {
   });
 
   autoUpdater.on("error", (err) => {
-    sendUpdaterStatus("error", { message: err?.message || "Update error" });
+    const raw = String(err?.message || "");
+    const cleanMsg = raw.includes("404")
+      ? "Η νέα έκδοση ετοιμάζεται ακόμα στο GitHub. Δοκίμασε σε 1-2 λεπτά."
+      : "Αδυναμία ελέγχου ενημερώσεων.";
+    sendUpdaterStatus("error", { message: cleanMsg });
   });
 
   setTimeout(() => {
@@ -397,15 +401,15 @@ app.on("browser-window-created", (_event, win) => {
 });
 
 app.whenReady().then(() => {
-  const { session, Notification, ipcMain } = require("electron");
+  const { Notification } = require("electron");
+  const miscordSession = session.fromPartition(PARTITION_NAME);
 
-// 1. Αυτόματη έγκριση αδειών για Notifications & Media
-session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-  if (permission === "notifications" || permission === "media") {
-    return callback(true);
-  }
-  callback(false);
-});
+  miscordSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    if (permission === "notifications" || permission === "media") {
+      return callback(true);
+    }
+    callback(false);
+  });
 
 // 2. Προαιρετικό native Electron notification μέσω IPC (για Windows Action Center & ήχο)
 ipcMain.on("show-desktop-notification", (_event, { title, body }) => {
