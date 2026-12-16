@@ -9,8 +9,10 @@ const {
   nativeImage,
   globalShortcut,
   Notification,
+  screen,
 } = require("electron");
 const path = require("path");
+const os = require("os");
 const { exec } = require("child_process");
 const { autoUpdater } = require("electron-updater");
 
@@ -30,6 +32,7 @@ autoUpdater.autoInstallOnAppQuit = true;
 
 let mainWindow = null;
 let pickerWindow = null;
+let overlayWindow = null;
 let pendingPickerResolve = null;
 let tray = null;
 let isQuitting = false;
@@ -39,6 +42,13 @@ let idleCallTrayImage = null;
 let activeSpeakingTrayImage = null;
 let lastDetectedGame = null;
 let gameDetectInterval = null;
+let lastOverlayState = {
+  inCall: false,
+  channelName: "",
+  muted: false,
+  deafened: false,
+  participants: [],
+};
 
 const KNOWN_GAMES_MAP = {
   "FC26.exe": "EA SPORTS FC 26",
@@ -152,7 +162,9 @@ function setupAutoUpdater() {
   });
 
   autoUpdater.on("download-progress", (progress) => {
-    sendUpdaterStatus("downloading", { percent: Math.round(progress?.percent || 0) });
+    sendUpdaterStatus("downloading", {
+      percent: Math.round(progress?.percent || 0),
+    });
   });
 
   autoUpdater.on("update-downloaded", (info) => {
@@ -172,7 +184,8 @@ function setupAutoUpdater() {
     const raw = String(err?.message || "");
     let cleanMsg = `Αδυναμία ελέγχου ενημερώσεων (${raw.slice(0, 90)})`;
     if (raw.includes("404") || raw.includes("latest.yml")) {
-      cleanMsg = "Το νέο release ετοιμάζεται ακόμα στο GitHub (λείπει το latest.yml). Δοκίμασε σε 2 λεπτά.";
+      cleanMsg =
+        "Το νέο release ετοιμάζεται ακόμα στο GitHub. Δοκίμασε σε 1-2 λεπτά.";
     }
     sendUpdaterStatus("error", { message: cleanMsg });
   });
@@ -189,9 +202,10 @@ function startAutoGameDetection() {
     if (process.platform === "win32") {
       exec("tasklist /FO CSV /NH", { windowsHide: true }, (err, stdout) => {
         if (err || !stdout) return;
+        const lower = stdout.toLowerCase();
         let foundGame = null;
         for (const [exeName, displayName] of Object.entries(KNOWN_GAMES_MAP)) {
-          if (stdout.toLowerCase().includes(`"${exeName.toLowerCase()}"`)) {
+          if (lower.includes(`"${exeName.toLowerCase()}"`)) {
             foundGame = displayName;
             break;
           }
@@ -205,6 +219,57 @@ function startAutoGameDetection() {
   }, 8000);
 }
 
+function createOrShowOverlay() {
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.showInactive();
+    overlayWindow.webContents.send("overlay-state-updated", lastOverlayState);
+    return;
+  }
+
+  const primaryDisplay = screen.getPrimaryDisplay();
+  const { width } = primaryDisplay.workAreaSize;
+
+  overlayWindow = new BrowserWindow({
+    width: 260,
+    height: 220,
+    x: Math.max(16, width - 280),
+    y: 24,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    resizable: false,
+    skipTaskbar: true,
+    focusable: true,
+    hasShadow: false,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      partition: PARTITION_NAME,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  overlayWindow.setAlwaysOnTop(true, "screen-saver");
+  overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  overlayWindow.loadFile(path.join(__dirname, "overlay.html"));
+
+  overlayWindow.webContents.on("did-finish-load", () => {
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      overlayWindow.webContents.send("overlay-state-updated", lastOverlayState);
+    }
+  });
+
+  overlayWindow.on("closed", () => {
+    overlayWindow = null;
+  });
+}
+
+function hideOverlay() {
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.hide();
+  }
+}
+
 function registerGlobalHotkeys() {
   try {
     globalShortcut.register("CommandOrControl+Shift+M", () => {
@@ -215,6 +280,25 @@ function registerGlobalHotkeys() {
     globalShortcut.register("CommandOrControl+Shift+V", () => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send("global-hotkey", { action: "toggle-ptt" });
+      }
+    });
+    globalShortcut.register("CommandOrControl+Shift+O", () => {
+      if (overlayWindow && !overlayWindow.isDestroyed() && overlayWindow.isVisible()) {
+        hideOverlay();
+      } else {
+        createOrShowOverlay();
+      }
+    });
+    globalShortcut.register("CommandOrControl+Shift+H", () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.hide();
+        mainWindow.webContents.send("global-hotkey", { action: "panic-hide" });
+      }
+      hideOverlay();
+    });
+    globalShortcut.register("Alt+F10", () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("global-hotkey", { action: "save-clip" });
       }
     });
   } catch {}
@@ -233,6 +317,16 @@ function createTray() {
         if (!mainWindow) return;
         mainWindow.show();
         mainWindow.focus();
+      },
+    },
+    {
+      label: "In-Game Overlay (Ctrl+Shift+O)",
+      click: () => {
+        if (overlayWindow && !overlayWindow.isDestroyed() && overlayWindow.isVisible()) {
+          hideOverlay();
+        } else {
+          createOrShowOverlay();
+        }
       },
     },
     {
@@ -275,10 +369,12 @@ function createTray() {
 
 function createMainWindow() {
   const appSession = session.fromPartition(PARTITION_NAME);
+  const startMinimized = process.argv.includes("--hidden");
 
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
+    show: !startMinimized,
     frame: false,
     autoHideMenuBar: true,
     icon: getWindowIconPath(),
@@ -362,6 +458,48 @@ function openScreenPicker() {
 }
 
 ipcMain.handle("get-app-version", () => app.getVersion());
+ipcMain.handle("get-detected-game", () => lastDetectedGame);
+
+ipcMain.handle("get-auto-start", () => {
+  try {
+    return app.getLoginItemSettings().openAtLogin;
+  } catch {
+    return false;
+  }
+});
+
+ipcMain.handle("set-auto-start", (_event, enabled) => {
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: Boolean(enabled),
+      args: enabled ? ["--hidden"] : [],
+    });
+    return app.getLoginItemSettings().openAtLogin;
+  } catch {
+    return false;
+  }
+});
+
+ipcMain.handle("get-system-metrics", () => {
+  const totalMem = os.totalmem();
+  const freeMem = os.freemem();
+  const usedMemPct = Math.round(((totalMem - freeMem) / totalMem) * 100);
+  const cpus = os.cpus() || [];
+  let idle = 0;
+  let total = 0;
+  for (const cpu of cpus) {
+    for (const type in cpu.times) total += cpu.times[type];
+    idle += cpu.times.idle;
+  }
+  const cpuPct = total > 0 ? Math.max(1, Math.min(99, Math.round(100 - (idle / total) * 100))) : 12;
+  return {
+    cpuPercent: cpuPct,
+    ramPercent: usedMemPct,
+    ramUsedGb: ((totalMem - freeMem) / 1024 ** 3).toFixed(1),
+    ramTotalGb: (totalMem / 1024 ** 3).toFixed(1),
+    platform: process.platform,
+  };
+});
 
 ipcMain.handle("get-screen-sources", async () => {
   const sources = await desktopCapturer.getSources({
@@ -407,6 +545,24 @@ ipcMain.on("set-voice-speaking", (_event, payload) => {
     return;
   }
   updateTrayVoiceState({ inCall: Boolean(payload), speaking: Boolean(payload) });
+});
+
+ipcMain.on("toggle-voice-overlay", (_event, visible) => {
+  if (visible) createOrShowOverlay();
+  else hideOverlay();
+});
+
+ipcMain.on("update-overlay-state", (_event, state) => {
+  lastOverlayState = { ...lastOverlayState, ...(state || {}) };
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.webContents.send("overlay-state-updated", lastOverlayState);
+  }
+});
+
+ipcMain.on("overlay-action", (_event, action) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("overlay-action-triggered", action);
+  }
 });
 
 ipcMain.on("check-for-updates", () => {
@@ -487,6 +643,9 @@ app.on("will-quit", () => {
 
 app.on("before-quit", () => {
   isQuitting = true;
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.destroy();
+  }
   updateTrayVoiceState({ inCall: false, speaking: false });
 });
 

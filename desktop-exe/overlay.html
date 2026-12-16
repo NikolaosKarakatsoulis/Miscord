@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+  <meta charset="UTF-8" />
+  <title>Miscord Overlay</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: "Segoe UI", system-ui, sans-serif; }
+    body {
+      background: transparent;
+      color: #f2f3f5;
+      user-select: none;
+      overflow: hidden;
+    }
+    .card {
+      background: rgba(18, 20, 26, 0.88);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 14px;
+      padding: 10px 12px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      -webkit-app-region: drag;
+      padding-bottom: 6px;
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+      margin-bottom: 8px;
+    }
+    .title {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      color: #a5b4fc;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #22c55e;
+      box-shadow: 0 0 8px #22c55e;
+    }
+    .close-btn {
+      -webkit-app-region: no-drag;
+      background: transparent;
+      border: none;
+      color: #9ca3af;
+      font-size: 14px;
+      cursor: pointer;
+      padding: 0 4px;
+    }
+    .close-btn:hover { color: #fff; }
+    .users {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      max-height: 110px;
+      overflow-y: auto;
+      margin-bottom: 8px;
+    }
+    .user-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      padding: 3px 6px;
+      border-radius: 8px;
+      background: rgba(255,255,255,0.03);
+    }
+    .avatar {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #4f46e5;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 700;
+      border: 2px solid transparent;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .user-row.speaking .avatar {
+      border-color: #22c55e;
+      box-shadow: 0 0 8px rgba(34, 197, 94, 0.7);
+    }
+    .user-name {
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 5px;
+    }
+    .btn {
+      border: 1px solid rgba(255,255,255,0.1);
+      background: rgba(255,255,255,0.06);
+      color: #e5e7eb;
+      border-radius: 8px;
+      padding: 5px 4px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn:hover { background: rgba(255,255,255,0.14); }
+    .btn.active { background: rgba(239, 68, 68, 0.25); border-color: #ef4444; color: #fca5a5; }
+    .btn.clip { background: rgba(99, 102, 241, 0.25); border-color: #6366f1; color: #c7d2fe; }
+    .btn.leave { background: rgba(220, 38, 38, 0.35); border-color: #dc2626; color: #fecaca; }
+    .empty { font-size: 11px; color: #9ca3af; text-align: center; padding: 10px 0; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <div class="title"><span class="dot"></span><span id="channelLabel">Miscord Voice</span></div>
+      <button class="close-btn" id="hideBtn" title="Απόκρυψη (Ctrl+Shift+O)">✕</button>
+    </div>
+    <div class="users" id="usersList">
+      <div class="empty">Εκτός κλήσης</div>
+    </div>
+    <div class="controls">
+      <button class="btn" id="muteBtn">Mic</button>
+      <button class="btn" id="deafBtn">Deaf</button>
+      <button class="btn clip" id="clipBtn">Clip</button>
+      <button class="btn leave" id="leaveBtn">Exit</button>
+    </div>
+  </div>
+  <script>
+    const channelLabel = document.getElementById("channelLabel");
+    const usersList = document.getElementById("usersList");
+    const muteBtn = document.getElementById("muteBtn");
+    const deafBtn = document.getElementById("deafBtn");
+    const clipBtn = document.getElementById("clipBtn");
+    const leaveBtn = document.getElementById("leaveBtn");
+    const hideBtn = document.getElementById("hideBtn");
+
+    function renderState(state) {
+      if (!state) return;
+      channelLabel.textContent = state.inCall
+        ? state.channelName || "Voice Connected"
+        : "Miscord Overlay";
+      muteBtn.classList.toggle("active", Boolean(state.muted));
+      muteBtn.textContent = state.muted ? "Muted" : "Mic";
+      deafBtn.classList.toggle("active", Boolean(state.deafened));
+      deafBtn.textContent = state.deafened ? "Deaf" : "Audio";
+
+      const list = Array.isArray(state.participants) ? state.participants : [];
+      if (!state.inCall || list.length === 0) {
+        usersList.innerHTML = '<div class="empty">Μπες σε voice channel</div>';
+        return;
+      }
+      usersList.innerHTML = list
+        .map((u) => {
+          const name = String(u.name || "User");
+          const initial = name.charAt(0).toUpperCase();
+          return `<div class="user-row ${u.speaking ? "speaking" : ""}">
+            <div class="avatar">${initial}</div>
+            <div class="user-name">${name}</div>
+            <span>${u.muted ? "🔇" : u.speaking ? "🎙️" : ""}</span>
+          </div>`;
+        })
+        .join("");
+    }
+
+    if (window.miscordDesktop) {
+      window.miscordDesktop.onOverlayState(renderState);
+      muteBtn.onclick = () => window.miscordDesktop.sendOverlayAction("toggle-mute");
+      deafBtn.onclick = () => window.miscordDesktop.sendOverlayAction("toggle-deafen");
+      clipBtn.onclick = () => window.miscordDesktop.sendOverlayAction("save-clip");
+      leaveBtn.onclick = () => window.miscordDesktop.sendOverlayAction("leave-call");
+      hideBtn.onclick = () => window.miscordDesktop.toggleOverlay(false);
+    }
+  </script>
+</body>
+</html>

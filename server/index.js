@@ -17,25 +17,34 @@ const supabase = createClient(
 const JWT_SECRET = process.env.JWT_SECRET || "miscord_fallback_secret";
 
 app.get("/", (req, res) => {
-  res.send("Miscord Server v5 (Full Suite: XP/Quests, WatchTogether, Whiteboard, Threads, AFK) is running!");
+  res.send("Miscord Server v6 (Full Pro Suite: Polls, LFG, Events, Breakout, Laser, AutoMod, XP) is running!");
 });
 
 const AVATAR_COLORS = ["#5865f2", "#23a55a", "#8b5cf6", "#f59e0b", "#ec4899", "#06b6d4"];
 
-// In-memory extended state (persists while server runs; syncs cleanly across all clients)
+// In-memory extended state
 const serverCustomEmojis = {};
 const serverSoundboardClips = {};
-const serverCategories = {}; // hubId -> [{ id, name, roomIds }]
-const serverLockedRooms = {}; // hubId -> { roomId: [roleId] }
-const serverAnnouncementRooms = {}; // hubId -> { roomId: true }
-const serverAfkConfig = {}; // hubId -> { roomId, timeoutMinutes }
-const serverCustomInvites = {}; // hubId -> [{ code, expiresAt, maxUses, uses }]
-const messageThreads = {}; // messageId -> [{ id, sender, avatar_color, avatar_url, content, timestamp }]
-const dmReadReceipts = {}; // roomKey -> { userId: { username, avatar_color, avatar_url, lastReadMessageId } }
-const voiceWatchTogether = {}; // voiceKey -> { videoId, isPlaying, host }
-const voiceWhiteboards = {}; // voiceKey -> { strokes: [], notes: "" }
-const liveUserActivities = {}; // userId -> { name, startedAt }
-const userProgression = {}; // userId -> { xp, level, messagesSent, voiceMinutes, streamMinutes, watchTogetherCount, unlockedBanners, equippedBanner, equippedFrame, lastXpAt }
+const serverCategories = {};
+const serverLockedRooms = {};
+const serverAnnouncementRooms = {};
+const serverAfkConfig = {};
+const serverCustomInvites = {};
+const serverEvents = {}; // hubId -> [{ id, title, game, startsAt, creator, rsvps: { yes: [], maybe: [], no: [] } }]
+const serverWatchlists = {}; // hubId -> [{ id, title, status, addedBy, ratings: {} }]
+const serverAutoResponders = {}; // hubId -> { "!ip": "192.168.1.1" }
+const serverAuditLogs = {}; // hubId -> [{ id, action, actor, timestamp }]
+const hubNicknames = {}; // `${hubId}:${userId}` -> nickname
+const roomPins = {}; // roomKey -> [messageId]
+const roomPolls = {}; // pollId -> { id, roomKey, question, options: [{ text, votes: [] }], createdBy }
+const roomLfgs = {}; // lfgId -> { id, roomKey, game, maxSlots, slots: [{ id, username, avatar_color }], createdBy }
+const messageThreads = {};
+const dmReadReceipts = {};
+const voiceWatchTogether = {};
+const voiceWhiteboards = {};
+const liveUserActivities = {};
+const userProgression = {};
+const timedOutUsers = {}; // `${hubId}:${userId}` -> expiresAt
 
 const RARE_BANNERS = [
   {
@@ -81,6 +90,18 @@ const RARE_BANNERS = [
     reqText: "Quest: Reach Level 15 or 30+ days account age",
   },
 ];
+
+function logAudit(hubId, actor, action) {
+  if (!hubId) return;
+  if (!serverAuditLogs[hubId]) serverAuditLogs[hubId] = [];
+  serverAuditLogs[hubId].unshift({
+    id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    actor: actor || "System",
+    action,
+    timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+  });
+  if (serverAuditLogs[hubId].length > 80) serverAuditLogs[hubId].pop();
+}
 
 function getOrCreateProgression(userId, createdAt) {
   if (!userProgression[userId]) {
@@ -228,7 +249,6 @@ function broadcastVoiceRoomsState() {
   io.emit("voice_rooms_state", buildVoiceRoomsSummary());
 }
 
-// Auto-AFK & Voice XP loop (runs every 30s)
 setInterval(() => {
   const now = Date.now();
   for (const [vKey, list] of Object.entries(voiceParticipants)) {
@@ -292,6 +312,10 @@ async function sendUserWorkspace(socket, userId) {
         lockedRooms: serverLockedRooms[h.id] || {},
         announcementRooms: serverAnnouncementRooms[h.id] || {},
         afkConfig: serverAfkConfig[h.id] || null,
+        events: serverEvents[h.id] || [],
+        watchlist: serverWatchlists[h.id] || [],
+        autoResponders: serverAutoResponders[h.id] || {},
+        auditLogs: serverAuditLogs[h.id] || [],
         memberIds: (allMemberships || []).filter((m) => m.hub_id === h.id).map((m) => m.user_id),
         roles: (rolesData || []).filter((r) => r.hub_id === h.id),
         textRooms: (roomsData || []).filter((r) => r.hub_id === h.id && r.type === "text"),
@@ -339,6 +363,7 @@ async function sendUserWorkspace(socket, userId) {
       friendIds,
       incomingFriendRequests,
       rareBanners: RARE_BANNERS,
+      hubNicknames,
     });
   } catch (err) {
     console.error("sendUserWorkspace error:", err.message);
@@ -412,6 +437,14 @@ io.on("connection", async (socket) => {
       p.equippedFrame = frameId;
     }
     await broadcastMembers();
+  });
+
+  socket.on("set_hub_nickname", async ({ hubId, userId, nickname }) => {
+    if (!hubId || !userId) return;
+    const key = `${hubId}:${userId}`;
+    if (nickname && nickname.trim()) hubNicknames[key] = nickname.trim().slice(0, 32);
+    else delete hubNicknames[key];
+    await syncAllConnectedWorkspaces();
   });
 
   socket.on("send_friend_request", async ({ senderId, targetUsername }) => {
@@ -494,15 +527,50 @@ io.on("connection", async (socket) => {
     if (description !== undefined) patch.description = description;
     if (accent_color !== undefined) patch.accent_color = accent_color;
     await supabase.from("hubs").update(patch).eq("id", hubId);
+    logAudit(hubId, onlineUsers[socket.id]?.username, `Updated server settings (${name.trim()})`);
     await syncAllConnectedWorkspaces();
   });
 
-  socket.on("update_hub_extended", async ({ hubId, categories, lockedRooms, announcementRooms, afkConfig }) => {
+  socket.on("update_hub_extended", async ({ hubId, categories, lockedRooms, announcementRooms, afkConfig, autoResponders }) => {
     if (!hubId) return;
     if (categories !== undefined) serverCategories[hubId] = categories;
     if (lockedRooms !== undefined) serverLockedRooms[hubId] = lockedRooms;
     if (announcementRooms !== undefined) serverAnnouncementRooms[hubId] = announcementRooms;
     if (afkConfig !== undefined) serverAfkConfig[hubId] = afkConfig;
+    if (autoResponders !== undefined) serverAutoResponders[hubId] = autoResponders;
+    await syncAllConnectedWorkspaces();
+  });
+
+  // Hub Scheduled Events & RSVP
+  socket.on("create_hub_event", async ({ hubId, title, game, startsAt, creator }) => {
+    if (!hubId || !title) return;
+    if (!serverEvents[hubId]) serverEvents[hubId] = [];
+    serverEvents[hubId].push({
+      id: `evt-${Date.now()}`,
+      title: title.trim(),
+      game: game || "Gaming Session",
+      startsAt: startsAt || "Tonight 21:00",
+      creator: creator || "Host",
+      rsvps: { yes: [creator], maybe: [], no: [] },
+    });
+    logAudit(hubId, creator, `Scheduled event "${title.trim()}"`);
+    await syncAllConnectedWorkspaces();
+  });
+
+  socket.on("rsvp_hub_event", async ({ hubId, eventId, username, status }) => {
+    const evt = (serverEvents[hubId] || []).find((e) => e.id === eventId);
+    if (!evt || !username) return;
+    evt.rsvps.yes = evt.rsvps.yes.filter((u) => u !== username);
+    evt.rsvps.maybe = evt.rsvps.maybe.filter((u) => u !== username);
+    evt.rsvps.no = evt.rsvps.no.filter((u) => u !== username);
+    if (evt.rsvps[status]) evt.rsvps[status].push(username);
+    await syncAllConnectedWorkspaces();
+  });
+
+  // Hub Shared Game Watchlist / Backlog
+  socket.on("update_hub_watchlist", async ({ hubId, items }) => {
+    if (!hubId) return;
+    serverWatchlists[hubId] = Array.isArray(items) ? items : [];
     await syncAllConnectedWorkspaces();
   });
 
@@ -569,7 +637,6 @@ io.on("connection", async (socket) => {
   socket.on("join_by_invite", async ({ inviteCode, userId }) => {
     const cleanCode = inviteCode.trim().toUpperCase();
 
-    // Check timed/limited custom invites first
     for (const [hubId, list] of Object.entries(serverCustomInvites)) {
       const found = list.find((inv) => inv.code === cleanCode);
       if (found) {
@@ -628,11 +695,21 @@ io.on("connection", async (socket) => {
     const { data: hub } = await supabase.from("hubs").select("owner_id").eq("id", hubId).single();
     if (!hub || hub.owner_id !== requesterId || targetUserId === requesterId) return;
     await supabase.from("hub_members").delete().eq("hub_id", hubId).eq("user_id", targetUserId);
+    logAudit(hubId, onlineUsers[socket.id]?.username, `Kicked member ${targetUserId}`);
     await syncAllConnectedWorkspaces();
+  });
+
+  socket.on("timeout_member", ({ hubId, targetUserId, minutes }) => {
+    if (!hubId || !targetUserId) return;
+    const ms = (Number(minutes) || 5) * 60 * 1000;
+    timedOutUsers[`${hubId}:${targetUserId}`] = Date.now() + ms;
+    logAudit(hubId, onlineUsers[socket.id]?.username, `Timed out user for ${minutes || 5}m`);
+    socket.emit("toast_notification", { type: "success", text: `User timed out for ${minutes || 5} minutes.` });
   });
 
   socket.on("create_role", async ({ hubId, name, color }) => {
     await supabase.from("server_roles").insert([{ hub_id: hubId, name: name.trim(), color }]);
+    logAudit(hubId, onlineUsers[socket.id]?.username, `Created role "${name.trim()}"`);
     await syncAllConnectedWorkspaces();
   });
 
@@ -682,6 +759,7 @@ io.on("connection", async (socket) => {
       }
     }
 
+    logAudit(hubId, onlineUsers[socket.id]?.username, `Created #${cleanName}`);
     await syncAllConnectedWorkspaces();
     if (type === "text") {
       socket.emit("room_created_ready", { hubId, roomName: cleanName });
@@ -704,6 +782,7 @@ io.on("connection", async (socket) => {
     } else if (hubId && roomName) {
       await supabase.from("rooms").delete().eq("hub_id", hubId).eq("name", roomName).eq("type", type || "text");
     }
+    logAudit(hubId, onlineUsers[socket.id]?.username, `Deleted channel #${roomName || roomId}`);
     await syncAllConnectedWorkspaces();
   });
 
@@ -726,12 +805,25 @@ io.on("connection", async (socket) => {
       reply_to: m.reply_to,
       reactions: m.reactions || {},
       threads: messageThreads[m.id] || [],
+      pinned: (roomPins[roomKey] || []).includes(m.id),
       timestamp: new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
     }));
     socket.emit("room_history", formatted);
+    socket.emit("room_pins_updated", { roomKey, pinnedIds: roomPins[roomKey] || [] });
     if (dmReadReceipts[roomKey]) {
       socket.emit("dm_read_receipts", { roomKey, receipts: dmReadReceipts[roomKey] });
     }
+  });
+
+  socket.on("toggle_pin_message", ({ roomKey, messageId }) => {
+    if (!roomKey || !messageId) return;
+    if (!roomPins[roomKey]) roomPins[roomKey] = [];
+    if (roomPins[roomKey].includes(messageId)) {
+      roomPins[roomKey] = roomPins[roomKey].filter((id) => id !== messageId);
+    } else {
+      roomPins[roomKey].unshift(messageId);
+    }
+    io.to(roomKey).emit("room_pins_updated", { roomKey, pinnedIds: roomPins[roomKey] });
   });
 
   socket.on("mark_dm_read", ({ roomKey, user, lastReadMessageId }) => {
@@ -746,12 +838,139 @@ io.on("connection", async (socket) => {
     io.to(roomKey).emit("dm_read_receipts", { roomKey, receipts: dmReadReceipts[roomKey] });
   });
 
+  // Polls & LFG Squad Cards
+  socket.on("create_poll", async ({ roomKey, sender, avatar_color, question, options }) => {
+    if (!roomKey || !question || !Array.isArray(options) || options.length < 2) return;
+    const pollId = `poll-${Date.now()}`;
+    const pollObj = {
+      id: pollId,
+      roomKey,
+      question: question.trim(),
+      options: options.map((opt) => ({ text: String(opt).trim(), votes: [] })),
+      createdBy: sender,
+    };
+    roomPolls[pollId] = pollObj;
+    const storedContent = `__MC_POLL__${JSON.stringify(pollObj)}`;
+    const { data: inserted } = await supabase
+      .from("messages")
+      .insert([{ room_key: roomKey, sender, avatar_color, content: storedContent, reactions: {} }])
+      .select("*")
+      .single();
+    if (inserted) {
+      io.emit("receive_message", {
+        id: inserted.id,
+        roomKey,
+        sender,
+        avatar_color,
+        content: storedContent,
+        reactions: {},
+        threads: [],
+        timestamp: new Date(inserted.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      });
+    }
+  });
+
+  socket.on("vote_poll", async ({ messageId, roomKey, pollId, optionIndex, username }) => {
+    const poll = roomPolls[pollId];
+    if (!poll || !poll.options[optionIndex] || !username) return;
+    poll.options.forEach((o) => {
+      o.votes = o.votes.filter((u) => u !== username);
+    });
+    poll.options[optionIndex].votes.push(username);
+    const updatedContent = `__MC_POLL__${JSON.stringify(poll)}`;
+    if (messageId) {
+      await supabase.from("messages").update({ content: updatedContent }).eq("id", messageId);
+      io.to(roomKey).emit("message_edited", { messageId, content: updatedContent });
+    }
+  });
+
+  socket.on("create_lfg", async ({ roomKey, sender, senderId, avatar_color, game, maxSlots }) => {
+    if (!roomKey || !game) return;
+    const lfgId = `lfg-${Date.now()}`;
+    const lfgObj = {
+      id: lfgId,
+      roomKey,
+      game: game.trim(),
+      maxSlots: Math.max(2, Math.min(12, Number(maxSlots) || 4)),
+      slots: [{ id: senderId, username: sender, avatar_color }],
+      createdBy: sender,
+    };
+    roomLfgs[lfgId] = lfgObj;
+    const storedContent = `__MC_LFG__${JSON.stringify(lfgObj)}`;
+    const { data: inserted } = await supabase
+      .from("messages")
+      .insert([{ room_key: roomKey, sender, avatar_color, content: storedContent, reactions: {} }])
+      .select("*")
+      .single();
+    if (inserted) {
+      io.emit("receive_message", {
+        id: inserted.id,
+        roomKey,
+        sender,
+        avatar_color,
+        content: storedContent,
+        reactions: {},
+        threads: [],
+        timestamp: new Date(inserted.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      });
+    }
+  });
+
+  socket.on("toggle_join_lfg", async ({ messageId, roomKey, lfgId, user }) => {
+    const lfg = roomLfgs[lfgId];
+    if (!lfg || !user?.username) return;
+    const exists = lfg.slots.some((s) => s.username === user.username);
+    if (exists) {
+      lfg.slots = lfg.slots.filter((s) => s.username !== user.username);
+    } else if (lfg.slots.length < lfg.maxSlots) {
+      lfg.slots.push({ id: user.id, username: user.username, avatar_color: user.avatar_color });
+    }
+    const updatedContent = `__MC_LFG__${JSON.stringify(lfg)}`;
+    if (messageId) {
+      await supabase.from("messages").update({ content: updatedContent }).eq("id", messageId);
+      io.to(roomKey).emit("message_edited", { messageId, content: updatedContent });
+    }
+  });
+
   socket.on("send_message", async (data) => {
     const { roomKey, sender, senderId, avatar_color, avatar_url, content, reply_to, attachment, expiresInSeconds } = data;
     if (!roomKey || (!content && !attachment)) return;
+
+    // Check timeout
+    const [hubId] = roomKey.split(":");
+    const timeoutUntil = timedOutUsers[`${hubId}:${senderId}`];
+    if (timeoutUntil && Date.now() < timeoutUntil) {
+      return socket.emit("toast_notification", {
+        type: "error",
+        text: "You are temporarily timed out in this server.",
+      });
+    }
+
     socket.join(roomKey);
 
-    let storedContent = content || "";
+    let rawText = (content || "").trim();
+    let effectiveSender = sender;
+
+    // Built-in Slash Commands & Auto-Responder
+    if (rawText.startsWith("/dice")) {
+      const roll = Math.floor(Math.random() * 6) + 1;
+      rawText = `🎲 **${sender}** rolled a **${roll}** (1-6)`;
+    } else if (rawText.startsWith("/coinflip")) {
+      const flip = Math.random() < 0.5 ? "Heads (Κορώνα)" : "Tails (Γράμματα)";
+      rawText = `🪙 **${sender}** flipped: **${flip}**`;
+    } else if (rawText.startsWith("/8ball ")) {
+      const answers = ["Yes, definitely!", "No way.", "Ask again later.", "100%!", "Doubtful.", "Signs point to yes."];
+      const pick = answers[Math.floor(Math.random() * answers.length)];
+      rawText = `🎱 **Q:** ${rawText.slice(7)}\n**A:** ${pick}`;
+    } else if (rawText.startsWith("/confess ")) {
+      effectiveSender = "Anonymous";
+      rawText = `🕵️ *Anonymous Confession:* ${rawText.slice(9)}`;
+    } else if (rawText.startsWith("/gg") || rawText.startsWith("/hype") || rawText.startsWith("/rip")) {
+      const tag = rawText.split(" ")[0].slice(1);
+      io.to(roomKey).emit("screen_effect_triggered", { effect: tag, sender });
+    }
+
+    let storedContent = rawText;
     if (attachment && attachment.dataUrl) {
       storedContent = `${storedContent}\n__MC_ATTACH__${JSON.stringify(attachment)}`.trim();
     }
@@ -760,7 +979,7 @@ io.on("connection", async (socket) => {
       .from("messages")
       .insert([{
         room_key: roomKey,
-        sender,
+        sender: effectiveSender,
         avatar_color,
         content: storedContent,
         reply_to: reply_to || null,
@@ -773,7 +992,6 @@ io.on("connection", async (socket) => {
       return socket.emit("toast_notification", { type: "error", text: `Message Error: ${error.message}` });
     }
 
-    // Grant XP + Quest evaluation
     if (senderId) {
       const p = getOrCreateProgression(senderId);
       p.messagesSent += 1;
@@ -792,7 +1010,7 @@ io.on("connection", async (socket) => {
         roomKey: inserted.room_key,
         sender: inserted.sender,
         avatar_color: inserted.avatar_color,
-        avatar_url: avatar_url || "",
+        avatar_url: effectiveSender === "Anonymous" ? "" : (avatar_url || ""),
         content: inserted.content,
         reply_to: inserted.reply_to,
         reactions: inserted.reactions || {},
@@ -802,7 +1020,25 @@ io.on("connection", async (socket) => {
       };
       io.emit("receive_message", payload);
 
-      // Disappearing message auto-delete timer
+      // Keyword Auto-Responder Bot
+      const triggers = serverAutoResponders[hubId] || {};
+      const lowerMsg = rawText.toLowerCase();
+      for (const [trigger, replyText] of Object.entries(triggers)) {
+        if (trigger && lowerMsg === trigger.toLowerCase()) {
+          io.to(roomKey).emit("receive_message", {
+            id: `bot-${Date.now()}`,
+            roomKey,
+            sender: "Miscord Bot 🤖",
+            avatar_color: "#23a55a",
+            content: replyText,
+            reactions: {},
+            threads: [],
+            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          });
+          break;
+        }
+      }
+
       if (expiresInSeconds && Number(expiresInSeconds) > 0) {
         setTimeout(async () => {
           await supabase.from("messages").delete().eq("id", inserted.id);
@@ -898,6 +1134,7 @@ io.on("connection", async (socket) => {
       isSpeaking: false,
       isSharingScreen: false,
       isAfk: false,
+      handRaised: false,
       joinedAt: now,
       lastSpokeAt: now,
     });
@@ -911,6 +1148,38 @@ io.on("connection", async (socket) => {
     }
     io.emit("voice_state_update", voiceParticipants);
     broadcastVoiceRoomsState();
+  });
+
+  socket.on("toggle_raise_hand", ({ voiceKey }) => {
+    const list = voiceParticipants[voiceKey];
+    if (!list) return;
+    const p = list.find((u) => u.socketId === socket.id);
+    if (p) {
+      p.handRaised = !p.handRaised;
+      io.to(voiceKey).emit("voice_participants", list);
+      broadcastVoiceRoomsState();
+    }
+  });
+
+  socket.on("split_breakout_rooms", ({ voiceKey, targetVoiceKeyA, targetVoiceKeyB }) => {
+    const list = voiceParticipants[voiceKey] || [];
+    if (list.length < 2) return;
+    const shuffled = [...list].sort(() => Math.random() - 0.5);
+    shuffled.forEach((p, idx) => {
+      const targetSocket = io.sockets.sockets.get(p.socketId);
+      const destKey = idx % 2 === 0 ? targetVoiceKeyA : targetVoiceKeyB;
+      if (targetSocket && destKey) {
+        targetSocket.emit("breakout_move_command", { targetVoiceKey: destKey });
+      }
+    });
+  });
+
+  socket.on("stream_annotation", ({ voiceKey, point }) => {
+    if (!voiceKey || !point) return;
+    socket.to(voiceKey).emit("stream_annotation_received", {
+      ...point,
+      sender: onlineUsers[socket.id]?.username || "Viewer",
+    });
   });
 
   socket.on("watch_together_update", async ({ voiceKey, userId, state }) => {
@@ -1033,5 +1302,5 @@ io.on("connection", async (socket) => {
 
 const PORT = process.env.PORT || 3001;
 server.listen(PORT, () => {
-  console.log(`Miscord Server v5 running on port ${PORT}`);
+  console.log(`Miscord Server v6 running on port ${PORT}`);
 });

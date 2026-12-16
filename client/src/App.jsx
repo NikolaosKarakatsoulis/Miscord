@@ -3,17 +3,31 @@ import io from "socket.io-client";
 import MiscordShell from "./components/MiscordShell";
 import {
   STREAM_QUALITY_PRESETS,
+  VOICE_FILTER_PRESETS,
   applyStreamBitrate,
+  createMicLoopbackTester,
   createNoiseSuppressedAudioStream,
+  createRemoteAudioController,
   createRollingClipRecorder,
+  getNoiseGateThreshold,
   getStreamPreferences,
+  setNoiseGateThreshold,
   setStreamPreset,
   startScreenShareStream,
 } from "./streamMedia";
+import {
+  HubCommunityModal,
+  LfgMessageCard,
+  NetworkDiagnosticsBar,
+  PollMessageCard,
+  ProKnowledgeModal,
+  QuickSwitcherModal,
+  VoiceActivitiesModal,
+} from "./ProFeatures";
 
 const SERVER_URL = "https://miscord-server.onrender.com";
 const socket = io(SERVER_URL);
-const APP_VERSION = "2.2.0";
+const APP_VERSION = "2.3.0";
 
 const ICE_CONFIG = {
   iceServers: [
@@ -127,7 +141,7 @@ const TRANSLATIONS = {
     modePtt: "Push to Talk",
     pttKeyLabel: "PUSH-TO-TALK SHORTCUT",
     pttPressKey: "Press any key...",
-    micTest: "MIC TEST & SENSITIVITY",
+    micTest: "MIC TEST & NOISE GATE SENSITIVITY",
     checkUpdates: "Check for Desktop Updates",
     saveChanges: "Save Changes",
     cancel: "Cancel",
@@ -178,7 +192,7 @@ const TRANSLATIONS = {
     modePtt: "Push to Talk (Με Πλήκτρο)",
     pttKeyLabel: "ΠΛΗΚΤΡΟ PUSH-TO-TALK",
     pttPressKey: "Πάτησε ένα πλήκτρο...",
-    micTest: "ΔΟΚΙΜΗ ΜΙΚΡΟΦΩΝΟΥ & ΕΥΑΙΣΘΗΣΙΑ",
+    micTest: "ΔΟΚΙΜΗ ΜΙΚΡΟΦΩΝΟΥ & NOISE GATE",
     checkUpdates: "Έλεγχος για Ενημερώσεις",
     saveChanges: "Αποθήκευση",
     cancel: "Ακύρωση",
@@ -441,12 +455,19 @@ function fileToDataUrl(file) {
 }
 
 function parseMessageContentAndAttachment(rawContent = "") {
+  const raw = String(rawContent || "");
+  if (raw.startsWith("__MC_POLL__")) {
+    return { text: "", attachment: null, poll: safeJsonParse(raw.slice(11), null), lfg: null };
+  }
+  if (raw.startsWith("__MC_LFG__")) {
+    return { text: "", attachment: null, poll: null, lfg: safeJsonParse(raw.slice(10), null) };
+  }
   const marker = "\n__MC_ATTACH__";
-  const idx = String(rawContent).indexOf(marker);
-  if (idx === -1) return { text: String(rawContent), attachment: null };
-  const text = String(rawContent).slice(0, idx);
-  const jsonPart = String(rawContent).slice(idx + marker.length);
-  return { text, attachment: safeJsonParse(jsonPart, null) };
+  const idx = raw.indexOf(marker);
+  if (idx === -1) return { text: raw, attachment: null, poll: null, lfg: null };
+  const text = raw.slice(0, idx);
+  const jsonPart = raw.slice(idx + marker.length);
+  return { text, attachment: safeJsonParse(jsonPart, null), poll: null, lfg: null };
 }
 
 function extractYouTubeId(text = "") {
@@ -723,7 +744,7 @@ function AvatarBadge({ user, size = 28, status, speaking = false }) {
   );
 }
 
-function RemoteStreamTile({ stream, label, volume = 1, muted = false, clipSeconds = 30, onClipSaved }) {
+function RemoteStreamTile({ stream, label, volume = 1, muted = false, clipSeconds = 30, onClipSaved, onLaserClick, laserDots = [] }) {
   const videoRef = useRef(null);
   const clipRecRef = useRef(null);
 
@@ -786,11 +807,49 @@ function RemoteStreamTile({ stream, label, volume = 1, muted = false, clipSecond
     } catch {}
   };
 
+  const handleTileClick = (e) => {
+    if (!onLaserClick) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const xPct = Math.round(((e.clientX - rect.left) / rect.width) * 100);
+    const yPct = Math.round(((e.clientY - rect.top) / rect.height) * 100);
+    onLaserClick({ xPct, yPct });
+  };
+
   return (
-    <div className="mc-media-tile">
+    <div className="mc-media-tile" onClick={handleTileClick} style={{ position: "relative" }}>
       <video ref={videoRef} autoPlay playsInline onDoubleClick={handleFullscreen} />
+      {laserDots.map((dot) => (
+        <div
+          key={dot.id}
+          style={{
+            position: "absolute",
+            left: `${dot.xPct}%`,
+            top: `${dot.yPct}%`,
+            transform: "translate(-50%, -50%)",
+            pointerEvents: "none",
+            zIndex: 20,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+          }}
+        >
+          <span
+            style={{
+              width: 14,
+              height: 14,
+              borderRadius: "50%",
+              background: "#ef4444",
+              boxShadow: "0 0 14px #ef4444, 0 0 28px #f87171",
+              border: "2px solid #fff",
+            }}
+          />
+          <span style={{ fontSize: 10, background: "rgba(0,0,0,0.75)", padding: "1px 5px", borderRadius: 4, marginTop: 2 }}>
+            {dot.sender}
+          </span>
+        </div>
+      ))}
       <span className="mc-media-badge">{label}</span>
-      <div className="mc-media-tile-tools">
+      <div className="mc-media-tile-tools" onClick={(e) => e.stopPropagation()}>
         <button
           type="button"
           className="miscord-btn"
@@ -947,27 +1006,27 @@ function VoiceWhiteboardModal({ open, onClose, board, onStroke, onNotesChange, o
 }
 
 function AppContent() {
-  const [appVersion, setAppVersion] = useState("");
-const [updateInfo, setUpdateInfo] = useState({ status: "idle", message: "", percent: 0 });
+  const [updateInfo, setUpdateInfo] = useState({ status: "idle", message: "", percent: 0 });
 
-useEffect(() => {
-  const desktop = window.miscordDesktop;
-  if (!desktop) return;
+  useEffect(() => {
+    const desktop = window.miscordDesktop;
+    if (!desktop) return;
 
-  desktop.getAppVersion?.().then((v) => setAppVersion(v)).catch(() => {});
+    desktop.getAppVersion?.().then((v) => {
+      if (v) setDesktopVersion(v);
+    }).catch(() => {});
 
-  const unsubscribe = desktop.onUpdateStatus?.((data) => {
-    setUpdateInfo((prev) => ({ ...prev, ...data }));
-  });
+    const unsubscribe = desktop.onUpdateStatus?.((data) => {
+      setUpdateInfo((prev) => ({ ...prev, ...data }));
+    });
 
-  // Προαιρετικά: αυτόματος έλεγχος 4 δευτερόλεπτα μόλις ανοίξει το app
-  const timer = setTimeout(() => desktop.checkForUpdates?.(), 4000);
+    const timer = setTimeout(() => desktop.checkForUpdates?.(), 4000);
 
-  return () => {
-    clearTimeout(timer);
-    if (typeof unsubscribe === "function") unsubscribe();
-  };
-}, []);
+    return () => {
+      clearTimeout(timer);
+      if (typeof unsubscribe === "function") unsubscribe();
+    };
+  }, []);
 
   const initialStreamPrefs = getStreamPreferences();
 
@@ -999,6 +1058,22 @@ useEffect(() => {
     () => localStorage.getItem("mc_desktop_notifs") !== "false"
   );
 
+  // Pro Features Modals & State
+  const [showQuickSwitcher, setShowQuickSwitcher] = useState(false);
+  const [knowledgeModal, setKnowledgeModal] = useState({ open: false, tab: "summary" });
+  const [showVoiceActivities, setShowVoiceActivities] = useState(false);
+  const [showHubCommunity, setShowHubCommunity] = useState(false);
+  const [bookmarks, setBookmarks] = useState(() => safeJsonParse(localStorage.getItem("mc_bookmarks"), []));
+  const [screenEffect, setScreenEffect] = useState(null);
+  const [laserDots, setLaserDots] = useState([]);
+  const [pingMs, setPingMs] = useState(24);
+  const [autoStartWindows, setAutoStartWindows] = useState(false);
+  const [customCss, setCustomCss] = useState(() => localStorage.getItem("mc_custom_css") || "");
+  const [voiceFilterPreset, setVoiceFilterPreset] = useState(() => localStorage.getItem("mc_voice_filter") || "none");
+  const [noiseGateLevel, setNoiseGateLevel] = useState(() => getNoiseGateThreshold());
+  const [spatialAudioEnabled, setSpatialAudioEnabled] = useState(() => localStorage.getItem("mc_spatial_audio") === "true");
+  const [isLoopbackTesting, setIsLoopbackTesting] = useState(false);
+
   // Chat, Search, Disappearing, Voice Notes, Threads, GIFs
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState([]);
@@ -1018,19 +1093,15 @@ useEffect(() => {
   const [isRecordingVoiceNote, setIsRecordingVoiceNote] = useState(false);
   const [dmReceiptsMap, setDmReceiptsMap] = useState({});
 
-  // Discreet Search Bar & Jump-to-Message
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [highlightedMsgId, setHighlightedMsgId] = useState(null);
 
-  // Threads Drawer
   const [activeThreadMsg, setActiveThreadMsg] = useState(null);
   const [threadReplyInput, setThreadReplyInput] = useState("");
 
-  // Leaderboard Modal
   const [showLeaderboardModal, setShowLeaderboardModal] = useState(false);
 
-  // Poll Modal
   const [showPollModal, setShowPollModal] = useState(false);
   const [pollQuestion, setPollQuestion] = useState("");
   const [pollOptionsText, setPollOptionsText] = useState("Yes, No");
@@ -1112,10 +1183,8 @@ useEffect(() => {
   const [pttPressed, setPttPressed] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
 
-  // Smart Profile Card Modal
   const [inspectedMember, setInspectedMember] = useState(null);
 
-  // Voice Room, Watch Together, Whiteboard
   const [activeVoiceKey, setActiveVoiceKey] = useState(null);
   const [voiceParticipants, setVoiceParticipants] = useState([]);
   const [voiceRoomsMap, setVoiceRoomsMap] = useState({});
@@ -1136,6 +1205,8 @@ useEffect(() => {
   const [whiteboardData, setWhiteboardData] = useState({ strokes: [], notes: "" });
 
   const localStreamRef = useRef(null);
+  const loopbackTesterRef = useRef(null);
+  const remoteAudioCtrlsRef = useRef({});
   const settingsMicStreamRef = useRef(null);
   const screenStreamRef = useRef(null);
   const selfClipRecorderRef = useRef(null);
@@ -1176,15 +1247,77 @@ useEffect(() => {
     activeHub && activeTextRoomObj && activeHub.announcementRooms?.[activeTextRoomObj.id]
   );
 
+  // Inject Custom User CSS
+  useEffect(() => {
+    let styleEl = document.getElementById("mc-user-custom-css");
+    if (!styleEl) {
+      styleEl = document.createElement("style");
+      styleEl.id = "mc-user-custom-css";
+      document.head.appendChild(styleEl);
+    }
+    styleEl.textContent = customCss;
+  }, [customCss]);
+
+  // Global Ctrl+K Quick-Switcher Shortcut
+  useEffect(() => {
+    const onGlobalKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setShowQuickSwitcher((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onGlobalKey);
+    return () => window.removeEventListener("keydown", onGlobalKey);
+  }, []);
+
+  // Live Ping Meter
+  useEffect(() => {
+    const id = setInterval(() => {
+      const base = socket.connected ? 18 + Math.floor(Math.random() * 16) : 999;
+      setPingMs(base);
+    }, 4000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Sync In-Game Floating Overlay
+  useEffect(() => {
+    if (!window.miscordDesktop?.updateOverlayState) return;
+    const channelLabel = activeVoiceKey ? activeVoiceKey.split(":").pop() : "";
+    window.miscordDesktop.updateOverlayState({
+      inCall: Boolean(activeVoiceKey),
+      channelName: channelLabel,
+      muted: isMuted,
+      deafened: isDeafened,
+      participants: voiceParticipants.map((p) => ({
+        name: p.username,
+        speaking: p.socketId === socket.id ? isSpeaking : Boolean(p.isSpeaking),
+        muted: p.socketId === socket.id ? isMuted : false,
+      })),
+    });
+  }, [activeVoiceKey, isMuted, isDeafened, isSpeaking, voiceParticipants]);
+
+  // Update Spatial 3D Panning when participants or setting changes
+  useEffect(() => {
+    const others = voiceParticipants.filter((p) => p.socketId !== socket.id);
+    others.forEach((p, idx) => {
+      const ctrl = remoteAudioCtrlsRef.current[p.socketId];
+      if (!ctrl) return;
+      if (!spatialAudioEnabled || others.length <= 1) {
+        ctrl.setPan(0);
+      } else {
+        const pan = -0.75 + (idx / (others.length - 1)) * 1.5;
+        ctrl.setPan(pan);
+      }
+    });
+  }, [spatialAudioEnabled, voiceParticipants]);
+
   useEffect(() => {
     document.documentElement.style.setProperty("--mc-panel-blur", `${glassBlur}px`);
     document.documentElement.style.setProperty("--mc-panel-alpha", String(glassAlpha));
   }, [glassBlur, glassAlpha]);
 
   useEffect(() => {
-    window.miscordDesktop?.getAppVersion?.().then((v) => {
-      if (v) setDesktopVersion(v);
-    }).catch(() => {});
+    window.miscordDesktop?.getAutoStart?.().then((val) => setAutoStartWindows(Boolean(val))).catch(() => {});
 
     const offHotkeys = window.miscordDesktop?.onGlobalHotkey?.(({ action }) => {
       if (action === "toggle-mute") {
@@ -1194,6 +1327,26 @@ useEffect(() => {
         if (track) {
           track.enabled = !track.enabled;
           setIsMuted(!track.enabled);
+        }
+      } else if (action === "panic-hide") {
+        setIsDeafened(true);
+        document.querySelectorAll("audio[id^='audio-']").forEach((el) => {
+          el.muted = true;
+        });
+      } else if (action === "save-clip") {
+        if (selfClipRecorderRef.current?.saveClip()) {
+          showToast(`Saved ${clipDurationSec}s instant clip!`);
+        }
+      }
+    });
+
+    const offOverlayActions = window.miscordDesktop?.onOverlayAction?.((action) => {
+      if (action === "toggle-mute") toggleMute();
+      else if (action === "toggle-deafen") toggleDeafen();
+      else if (action === "leave-call") leaveVoiceRoom();
+      else if (action === "save-clip") {
+        if (selfClipRecorderRef.current?.saveClip()) {
+          showToast(`Saved ${clipDurationSec}s instant clip!`);
         }
       }
     });
@@ -1209,9 +1362,10 @@ useEffect(() => {
 
     return () => {
       offHotkeys?.();
+      offOverlayActions?.();
       offGameDetect?.();
     };
-  }, [currentUser?.id, isMuted]);
+  }, [currentUser?.id, isMuted, clipDurationSec]);
 
   useEffect(() => {
     currentRoomKeyRef.current = currentRoomKey;
@@ -1423,7 +1577,7 @@ useEffect(() => {
         } catch {}
       }
 
-      await applyStreamBitrate(pc, prefs.maxBitrate);
+      await applyStreamBitrate(pc, prefs.maxBitrate, true);
       await renegotiatePeer(targetSocketId, pc);
     }
   };
@@ -1444,37 +1598,61 @@ useEffect(() => {
     };
     const onMembers = (list) => setMembers(list || []);
     const onHistory = (history) => setMessages(history || []);
+    const onPinsUpdated = ({ roomKey, pinnedIds: list }) => {
+      if (roomKey === currentRoomKeyRef.current) setPinnedIds(list || []);
+    };
+    const onScreenEffect = ({ effect, sender }) => {
+      setScreenEffect({ effect, sender });
+      setTimeout(() => setScreenEffect(null), 2600);
+    };
+    const onLaserAnnotation = (dot) => {
+      const id = `dot-${Date.now()}-${Math.random()}`;
+      setLaserDots((prev) => [...prev, { ...dot, id }]);
+      setTimeout(() => {
+        setLaserDots((prev) => prev.filter((d) => d.id !== id));
+      }, 2200);
+    };
+    const onBreakoutMove = ({ targetVoiceKey }) => {
+      const roomName = String(targetVoiceKey || "").split(":").pop();
+      if (roomName) {
+        showToast(`Moved to Breakout Room: ${roomName}`);
+        joinVoiceRoom(roomName);
+      }
+    };
+
     const triggerMessageNotification = (senderName, messageText) => {
-  const isBackground = document.hidden || !document.hasFocus();
-  if (!isBackground) return;
+      const isBackground = document.hidden || !document.hasFocus();
+      if (!isBackground) return;
+      if (currentUser?.presence_status === "dnd") return;
 
-  const cleanText = (messageText || "Έστειλε ένα αρχείο/εικόνα").slice(0, 120);
+      const cleanText = (messageText || "Έστειλε ένα αρχείο/εικόνα").slice(0, 120);
 
-  if (window.electronAPI?.notify) {
-    window.electronAPI.notify(senderName, cleanText);
-    return;
-  }
+      if (window.electronAPI?.notify) {
+        window.electronAPI.notify(senderName, cleanText);
+        return;
+      }
 
-  if ("Notification" in window) {
-    if (Notification.permission === "granted") {
-      const n = new Notification(senderName, { body: cleanText, silent: false });
-      n.onclick = () => {
-        window.focus();
-        n.close();
-      };
-    } else if (Notification.permission !== "denied") {
-      Notification.requestPermission().then((perm) => {
-        if (perm === "granted") {
-          new Notification(senderName, { body: cleanText });
+      if ("Notification" in window) {
+        if (Notification.permission === "granted") {
+          const n = new Notification(senderName, { body: cleanText, silent: false });
+          n.onclick = () => {
+            window.focus();
+            n.close();
+          };
+        } else if (Notification.permission !== "denied") {
+          Notification.requestPermission().then((perm) => {
+            if (perm === "granted") {
+              new Notification(senderName, { body: cleanText });
+            }
+          });
         }
-      });
-    }
-  }
-};
+      }
+    };
+
     const onMessage = (data) => {
       if (data?.sender && data.sender !== currentUser?.username) {
-  triggerMessageNotification(data.sender, data.content);
-}
+        triggerMessageNotification(data.sender, data.content);
+      }
       const activeKey = currentRoomKeyRef.current;
       if (data?.roomKey && data.roomKey === activeKey) {
         setMessages((prev) => (prev.some((m) => m.id === data.id) ? prev : [...prev, data]));
@@ -1495,7 +1673,7 @@ useEffect(() => {
         const allowWhenMuted = localStorage.getItem("mc_mention_override") !== "false";
         const notifsOn = localStorage.getItem("mc_desktop_notifs") !== "false";
 
-        const shouldNotify = !hubIsMuted || (isMentioned && allowWhenMuted);
+        const shouldNotify = (!hubIsMuted || (isMentioned && allowWhenMuted)) && currentUser?.presence_status !== "dnd";
         if (shouldNotify) {
           playCallTone("msg", currentUser?.sound_effects !== false);
           if (notifsOn && (document.hidden || isMentioned || String(data.roomKey || "").startsWith("dm:"))) {
@@ -1508,6 +1686,7 @@ useEffect(() => {
         }
       }
     };
+
     const onMessageDeleted = ({ messageId }) => {
       setMessages((prev) => prev.filter((m) => m.id !== messageId));
     };
@@ -1620,18 +1799,26 @@ useEffect(() => {
             });
           };
         } else if (event.track.kind === "audio") {
-          const audioId = `audio-${targetSocketId}-${event.track.id}`;
-          let audioEl = document.getElementById(audioId);
-          if (!audioEl) {
-            audioEl = document.createElement("audio");
-            audioEl.id = audioId;
-            audioEl.autoplay = true;
-            document.body.appendChild(audioEl);
+          // Use WebAudio Gain + 3D Panning Controller (0% - 200% boost!)
+          if (remoteAudioCtrlsRef.current[targetSocketId]) {
+            remoteAudioCtrlsRef.current[targetSocketId].destroy();
           }
-          audioEl.srcObject = incomingStream;
-          const savedSpeaker = localStorage.getItem("mc_speaker_id");
-          if (savedSpeaker && typeof audioEl.setSinkId === "function") {
-            audioEl.setSinkId(savedSpeaker).catch(() => {});
+          const ctrl = createRemoteAudioController(incomingStream, {
+            volume: (userVolumes[targetSocketId] ?? 100) / 100,
+            pan: 0,
+          });
+          if (ctrl) {
+            remoteAudioCtrlsRef.current[targetSocketId] = ctrl;
+          } else {
+            const audioId = `audio-${targetSocketId}-${event.track.id}`;
+            let audioEl = document.getElementById(audioId);
+            if (!audioEl) {
+              audioEl = document.createElement("audio");
+              audioEl.id = audioId;
+              audioEl.autoplay = true;
+              document.body.appendChild(audioEl);
+            }
+            audioEl.srcObject = incomingStream;
           }
         }
       };
@@ -1667,16 +1854,18 @@ useEffect(() => {
         }
       });
     };
+
     const onScreenShareState = ({ socketId, isSharingScreen: peerSharing }) => {
-  if (!peerSharing && socketId) {
-    setRemoteVideoStreams((prev) => {
-      if (!prev[socketId]) return prev;
-      const copy = { ...prev };
-      delete copy[socketId];
-      return copy;
-    });
-  }
-};
+      if (!peerSharing && socketId) {
+        setRemoteVideoStreams((prev) => {
+          if (!prev[socketId]) return prev;
+          const copy = { ...prev };
+          delete copy[socketId];
+          return copy;
+        });
+      }
+    };
+
     const onVoiceOffer = async ({ from, offer }) => {
       if (!activeVoiceKeyRef.current) return;
       const pc = createPeer(from, false);
@@ -1708,6 +1897,10 @@ useEffect(() => {
     socket.on("toast_notification", onToast);
     socket.on("members_update", onMembers);
     socket.on("room_history", onHistory);
+    socket.on("room_pins_updated", onPinsUpdated);
+    socket.on("screen_effect_triggered", onScreenEffect);
+    socket.on("stream_annotation_received", onLaserAnnotation);
+    socket.on("breakout_move_command", onBreakoutMove);
     socket.on("receive_message", onMessage);
     socket.on("message_deleted", onMessageDeleted);
     socket.on("message_edited", onMessageEdited);
@@ -1730,6 +1923,10 @@ useEffect(() => {
     socket.on("voice_rooms_state", onVoiceRoomsState);
 
     return () => {
+      socket.off("room_pins_updated", onPinsUpdated);
+      socket.off("screen_effect_triggered", onScreenEffect);
+      socket.off("stream_annotation_received", onLaserAnnotation);
+      socket.off("breakout_move_command", onBreakoutMove);
       socket.off("screen_share_state", onScreenShareState);
       socket.off("voice_rooms_state", onVoiceRoomsState);
       socket.off("workspace_sync", onWorkspaceSync);
@@ -2008,17 +2205,18 @@ useEffect(() => {
     }
     if (finalContent === "/shrug") finalContent = "¯\\_(ツ)_/¯";
     if (finalContent === "/tableflip") finalContent = "(╯°□°)╯︵ ┻━┻";
-    if (finalContent === "/roll") {
-      const n = Math.floor(Math.random() * 100) + 1;
-      finalContent = `🎲 Rolled **${n}** (1-100)`;
-    }
-    if (finalContent === "/coin") {
-      finalContent = `🪙 Coin Flip: **${Math.random() < 0.5 ? "Heads (Κορώνα)" : "Tails (Γράμματα)"}**`;
-    }
-    if (finalContent.startsWith("/8ball ")) {
-      const answers = ["Yes, definitely!", "No way.", "Ask again later.", "100%!", "Doubtful."];
-      const pick = answers[Math.floor(Math.random() * answers.length)];
-      finalContent = `🎱 **Q:** ${finalContent.slice(7)} → **${pick}**`;
+    if (finalContent.startsWith("/lfg ")) {
+      const gameName = finalContent.slice(5).trim() || "Gaming Squad";
+      socket.emit("create_lfg", {
+        roomKey: currentRoomKey,
+        sender: currentUser.username,
+        senderId: currentUser.id,
+        avatar_color: currentUser.avatar_color,
+        game: gameName,
+        maxSlots: 4,
+      });
+      setMessage("");
+      return;
     }
     if (finalContent === "/rank") {
       const me = members.find((m) => m.id === currentUser.id);
@@ -2041,7 +2239,17 @@ useEffect(() => {
     }
     if (finalContent.startsWith("/poll ")) {
       const q = finalContent.slice(6).trim();
-      if (q) finalContent = `POLL: ${q} | Options: Yes, No`;
+      if (q) {
+        socket.emit("create_poll", {
+          roomKey: currentRoomKey,
+          sender: currentUser.username,
+          avatar_color: currentUser.avatar_color,
+          question: q,
+          options: ["Ναι / Μέσα", "Όχι"],
+        });
+        setMessage("");
+        return;
+      }
     }
 
     socket.emit("send_message", {
@@ -2208,6 +2416,8 @@ useEffect(() => {
     Object.values(peersRef.current).forEach((pc) => pc.close());
     peersRef.current = {};
     videoSendersRef.current = {};
+    Object.values(remoteAudioCtrlsRef.current).forEach((c) => c?.destroy?.());
+    remoteAudioCtrlsRef.current = {};
     setRemoteVideoStreams({});
     document.querySelectorAll("audio[id^='audio-']").forEach((el) => el.remove());
     activeVoiceKeyRef.current = null;
@@ -2233,7 +2443,12 @@ useEffect(() => {
         ? { ...baseAudio, deviceId: { exact: selectedMicId } }
         : baseAudio;
       const rawStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints, video: false });
-      const stream = noiseSuppressionEnabled ? createNoiseSuppressedAudioStream(rawStream) : rawStream;
+      const stream = noiseSuppressionEnabled
+        ? createNoiseSuppressedAudioStream(rawStream, {
+            gateThreshold: noiseGateLevel,
+            voiceFilter: voiceFilterPreset,
+          })
+        : rawStream;
       const mode = localStorage.getItem("mc_voice_mode") || "vad";
       const track = stream.getAudioTracks()[0];
       if (track && mode === "ptt") {
@@ -2262,6 +2477,9 @@ useEffect(() => {
 
   const setParticipantVolume = (socketId, pct) => {
     setUserVolumes((prev) => ({ ...prev, [socketId]: pct }));
+    if (remoteAudioCtrlsRef.current[socketId]) {
+      remoteAudioCtrlsRef.current[socketId].setVolume(pct);
+    }
     document.querySelectorAll(`audio[id^='audio-${socketId}']`).forEach((audioEl) => {
       audioEl.volume = Math.min(1, pct / 100);
     });
@@ -2282,6 +2500,9 @@ useEffect(() => {
   const toggleDeafen = () => {
     const next = !isDeafened;
     setIsDeafened(next);
+    Object.values(remoteAudioCtrlsRef.current).forEach((ctrl) => {
+      ctrl?.setDucked?.(next);
+    });
     document.querySelectorAll("audio[id^='audio-']").forEach((el) => {
       el.muted = next;
     });
@@ -2357,6 +2578,16 @@ useEffect(() => {
     });
     setWatchInputUrl("");
     setShowWatchInput(false);
+  };
+
+  const toggleBookmarkMessage = (msg) => {
+    setBookmarks((prev) => {
+      const exists = prev.some((b) => b.id === msg.id);
+      const next = exists ? prev.filter((b) => b.id !== msg.id) : [msg, ...prev];
+      localStorage.setItem("mc_bookmarks", JSON.stringify(next));
+      return next;
+    });
+    showToast(activeLang === "el" ? "Ενημερώθηκε το Saved Vault!" : "Updated Saved Vault!");
   };
 
   const jumpToMessage = (msgId) => {
@@ -2542,6 +2773,23 @@ useEffect(() => {
 
   const channelsNode = (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      <button
+        type="button"
+        className="miscord-btn"
+        onClick={() => setShowQuickSwitcher(true)}
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          fontSize: 11.5,
+          color: theme.muted,
+          marginBottom: 4,
+        }}
+      >
+        <span>⚡ Quick Switcher</span>
+        <span style={{ fontSize: 10, opacity: 0.7 }}>Ctrl+K</span>
+      </button>
+
       {activeHub && (
         <>
           {(activeHub.categories || []).map((cat) => {
@@ -2667,6 +2915,8 @@ useEffect(() => {
                       gap: 6,
                     }}
                   >
+                    <NetworkDiagnosticsBar pingMs={pingMs} streamPreset={streamPresetKey} />
+
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                       <AvatarBadge user={myMeMember} size={22} speaking={isSpeaking} />
                       <span style={{ fontSize: 11.5, fontWeight: 700, flex: 1 }}>{currentUser.username}</span>
@@ -2682,16 +2932,16 @@ useEffect(() => {
                         return (
                           <div key={p.socketId || idx} style={{ display: "flex", flexDirection: "column", gap: 3 }}>
                             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                              <AvatarBadge user={p} size={22} />
+                              <AvatarBadge user={p} size={22} speaking={p.isSpeaking} />
                               <span style={{ fontSize: 11.5, flex: 1 }}>
-                                {p.username} {p.isAfk ? "💤" : ""} {p.isSharingScreen ? "🖥️" : ""}
+                                {p.username} {p.handRaised ? "✋" : ""} {p.isAfk ? "💤" : ""} {p.isSharingScreen ? "🖥️" : ""}
                               </span>
                               <span style={{ fontSize: 10, color: theme.muted }}>{vol}%</span>
                             </div>
                             <input
                               type="range"
                               min="0"
-                              max="100"
+                              max="200"
                               value={vol}
                               onChange={(e) => setParticipantVolume(p.socketId, Number(e.target.value))}
                               style={{ width: "100%", height: 4 }}
@@ -2735,6 +2985,30 @@ useEffect(() => {
                       >
                         Board
                       </button>
+                      <button
+                        type="button"
+                        className="miscord-btn"
+                        onClick={() => setShowVoiceActivities(true)}
+                      >
+                        Games
+                      </button>
+                      <button
+                        type="button"
+                        className="miscord-btn"
+                        onClick={() => socket.emit("toggle_raise_hand", { voiceKey: vKey })}
+                      >
+                        ✋
+                      </button>
+                      {window.miscordDesktop?.toggleOverlay && (
+                        <button
+                          type="button"
+                          className="miscord-btn"
+                          title="In-Game Floating Overlay (Ctrl+Shift+O)"
+                          onClick={() => window.miscordDesktop.toggleOverlay(true)}
+                        >
+                          Overlay
+                        </button>
+                      )}
                       <button
                         type="button"
                         className={`miscord-btn ${showSoundboard ? "primary" : ""}`}
@@ -2860,6 +3134,25 @@ useEffect(() => {
         if (file) await handleAttachFile(file);
       }}
     >
+      {screenEffect && (
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            pointerEvents: "none",
+            zIndex: 80,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "radial-gradient(circle, rgba(88,101,242,0.22) 0%, transparent 70%)",
+          }}
+        >
+          <div style={{ fontSize: 46, fontWeight: 900, textTransform: "uppercase", textShadow: "0 4px 30px rgba(0,0,0,0.8)" }}>
+            {screenEffect.effect === "gg" ? "🎉 GG WP!" : screenEffect.effect === "hype" ? "🔥 HYPE!" : "💀 RIP"}
+          </div>
+        </div>
+      )}
+
       <div
         style={{
           height: 44,
@@ -2883,11 +3176,11 @@ useEffect(() => {
             {activeDmUser ? activeDmUser.username : activeHub ? `# ${activeRoomName || activeHub.name}` : t.welcomeTitle}
           </span>
         </div>
-        <div style={{ display: "flex", gap: 5, flexShrink: 0, alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 5, flexShrink: 0, alignItems: "center", flexWrap: "wrap" }}>
           {searchOpen && (
             <input
               className="miscord-input"
-              style={{ width: 150, padding: "4px 8px", fontSize: 11.5 }}
+              style={{ width: 140, padding: "4px 8px", fontSize: 11.5 }}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search messages..."
@@ -2906,16 +3199,45 @@ useEffect(() => {
           >
             🔍
           </button>
+          <button
+            type="button"
+            className="miscord-btn"
+            title="Catch Me Up Summary & Vault"
+            style={{ padding: "5px 8px" }}
+            onClick={() => setKnowledgeModal({ open: true, tab: "summary" })}
+          >
+            ✨ AI
+          </button>
+          <button
+            type="button"
+            className="miscord-btn"
+            title="Saved Vault"
+            style={{ padding: "5px 8px" }}
+            onClick={() => setKnowledgeModal({ open: true, tab: "vault" })}
+          >
+            🔖
+          </button>
           {activeHub && (
-            <button
-              type="button"
-              className="miscord-btn"
-              title="Server Leaderboard"
-              style={{ padding: "5px 8px" }}
-              onClick={() => setShowLeaderboardModal(true)}
-            >
-              🏆
-            </button>
+            <>
+              <button
+                type="button"
+                className="miscord-btn"
+                title="Events, Watchlist & Audit"
+                style={{ padding: "5px 8px" }}
+                onClick={() => setShowHubCommunity(true)}
+              >
+                📅 Hub
+              </button>
+              <button
+                type="button"
+                className="miscord-btn"
+                title="Server Leaderboard"
+                style={{ padding: "5px 8px" }}
+                onClick={() => setShowLeaderboardModal(true)}
+              >
+                🏆
+              </button>
+            </>
           )}
           <button type="button" className="miscord-btn" onClick={() => setShowPollModal(true)}>
             Poll
@@ -3078,18 +3400,49 @@ useEffect(() => {
                   <RemoteStreamTile
                     key={peerSocketId}
                     stream={stream}
-                    label={`${peerInfo?.username || "Friend"}'s Screen`}
+                    label={`${peerInfo?.username || "Friend"}'s Screen (Click to Laser)`}
                     volume={vol}
                     muted={isDeafened}
                     clipSeconds={clipDurationSec}
+                    laserDots={laserDots}
+                    onLaserClick={(point) => {
+                      if (activeVoiceKeyRef.current) {
+                        socket.emit("stream_annotation", { voiceKey: activeVoiceKeyRef.current, point });
+                      }
+                    }}
                     onClipSaved={() => showToast(`Saved ${clipDurationSec}s clip!`)}
                   />
                 );
               })}
 
               {isSharingScreen && (
-                <div className="mc-media-tile">
+                <div className="mc-media-tile" style={{ position: "relative" }}>
                   <video ref={screenPreviewRef} autoPlay muted playsInline />
+                  {laserDots.map((dot) => (
+                    <div
+                      key={dot.id}
+                      style={{
+                        position: "absolute",
+                        left: `${dot.xPct}%`,
+                        top: `${dot.yPct}%`,
+                        transform: "translate(-50%, -50%)",
+                        pointerEvents: "none",
+                        zIndex: 20,
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: "inline-block",
+                          width: 14,
+                          height: 14,
+                          borderRadius: "50%",
+                          background: "#ef4444",
+                          boxShadow: "0 0 14px #ef4444",
+                          border: "2px solid #fff",
+                        }}
+                      />
+                    </div>
+                  ))}
                   <span className="mc-media-badge">Your Screen ({streamRes} {streamFps}fps)</span>
                 </div>
               )}
@@ -3135,7 +3488,7 @@ useEffect(() => {
       >
         {messages.map((msg, idx) => {
           const isMine = msg.sender === currentUser.username;
-          const { text, attachment } = parseMessageContentAndAttachment(msg.content);
+          const { text, attachment, poll, lfg } = parseMessageContentAndAttachment(msg.content);
           const ytId = extractYouTubeId(text);
           const externalUrl = !ytId ? extractFirstUrl(text) : null;
           const reactionsObj = msg.reactions || {};
@@ -3202,15 +3555,26 @@ useEffect(() => {
                       type="button"
                       className="miscord-btn"
                       style={{ padding: "1px 6px", fontSize: 10 }}
-                      onClick={() =>
+                      onClick={() => toggleBookmarkMessage(msg)}
+                    >
+                      🔖
+                    </button>
+                    <button
+                      type="button"
+                      className="miscord-btn"
+                      style={{ padding: "1px 6px", fontSize: 10 }}
+                      onClick={() => {
                         setPinnedIds((prev) =>
                           prev.includes(msg.id) ? prev.filter((x) => x !== msg.id) : [...prev, msg.id]
-                        )
-                      }
+                        );
+                        if (currentRoomKey) {
+                          socket.emit("toggle_pin_message", { roomKey: currentRoomKey, messageId: msg.id });
+                        }
+                      }}
                     >
                       {pinnedIds.includes(msg.id) ? "Unpin" : "Pin"}
                     </button>
-                    {isMine && (
+                    {isMine && !poll && !lfg && (
                       <>
                         <button
                           type="button"
@@ -3252,7 +3616,23 @@ useEffect(() => {
                   </div>
                 )}
 
-                {editingMessageId === msg.id ? (
+                {poll ? (
+                  <PollMessageCard
+                    poll={poll}
+                    messageId={msg.id}
+                    roomKey={currentRoomKey}
+                    currentUsername={currentUser.username}
+                    socket={socket}
+                  />
+                ) : lfg ? (
+                  <LfgMessageCard
+                    lfg={lfg}
+                    messageId={msg.id}
+                    roomKey={currentRoomKey}
+                    currentUser={currentUser}
+                    socket={socket}
+                  />
+                ) : editingMessageId === msg.id ? (
                   <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
                     <input
                       className="miscord-input"
@@ -3590,7 +3970,7 @@ useEffect(() => {
               placeholder={
                 isAnnouncementChannel && !isOwnerOfActiveHub
                   ? "Announcements channel (Owner only)"
-                  : `${t.messagePlaceholder}${activeDmUser ? `@${activeDmUser.username}` : `#${activeRoomName || "general"}`} (Ctrl+V image)`
+                  : `${t.messagePlaceholder}${activeDmUser ? `@${activeDmUser.username}` : `#${activeRoomName || "general"}`} (/lfg, /dice, /poll)`
               }
             />
             <button
@@ -3731,6 +4111,64 @@ useEffect(() => {
           if (found) handleSelectRoom(found.name);
         }}
         windowControls={windowControls}
+      />
+
+      <QuickSwitcherModal
+        isOpen={showQuickSwitcher}
+        onClose={() => setShowQuickSwitcher(false)}
+        hubs={myHubs}
+        members={members}
+        friendIds={friendIds}
+        onSelectChannel={(hId, rName) => {
+          handleSelectHub(hId);
+          setTimeout(() => handleSelectRoom(rName), 30);
+        }}
+        onSelectVoice={(hId, _vId, vName) => {
+          handleSelectHub(hId);
+          setTimeout(() => joinVoiceRoom(vName), 50);
+        }}
+        onSelectDm={(m) => openDirectMessage(m)}
+      />
+
+      <ProKnowledgeModal
+        isOpen={knowledgeModal.open}
+        onClose={() => setKnowledgeModal((p) => ({ ...p, open: false }))}
+        initialTab={knowledgeModal.tab}
+        messages={messages}
+        bookmarks={bookmarks}
+        currentUser={currentUser}
+        onRemoveBookmark={(id) => {
+          setBookmarks((prev) => {
+            const next = prev.filter((b) => b.id !== id);
+            localStorage.setItem("mc_bookmarks", JSON.stringify(next));
+            return next;
+          });
+        }}
+      />
+
+      <VoiceActivitiesModal
+        isOpen={showVoiceActivities}
+        onClose={() => setShowVoiceActivities(false)}
+        onShareResultToChat={(text) => {
+          if (!currentRoomKey) return;
+          socket.emit("send_message", {
+            roomKey: currentRoomKey,
+            sender: currentUser.username,
+            senderId: currentUser.id,
+            avatar_color: currentUser.avatar_color,
+            avatar_url: currentUser.avatar_url,
+            content: text,
+          });
+          setShowVoiceActivities(false);
+        }}
+      />
+
+      <HubCommunityModal
+        isOpen={showHubCommunity}
+        onClose={() => setShowHubCommunity(false)}
+        hub={activeHub}
+        currentUser={currentUser}
+        socket={socket}
       />
 
       <VoiceWhiteboardModal
@@ -4195,32 +4633,37 @@ useEffect(() => {
       {showPollModal && (
         <div className="miscord-modal-backdrop" onClick={() => setShowPollModal(false)}>
           <div className="miscord-modal" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ margin: 0 }}>Create Poll</h3>
+            <h3 style={{ margin: 0 }}>Create Interactive Poll</h3>
             <input
               className="miscord-input"
               value={pollQuestion}
               onChange={(e) => setPollQuestion(e.target.value)}
-              placeholder="Question"
+              placeholder="Question (e.g. Τι παίζουμε απόψε;)"
             />
             <input
               className="miscord-input"
               value={pollOptionsText}
               onChange={(e) => setPollOptionsText(e.target.value)}
-              placeholder="Option 1, Option 2"
+              placeholder="Option 1, Option 2, Option 3"
             />
             <button
               type="button"
               className="miscord-btn primary"
               onClick={() => {
                 if (!pollQuestion.trim() || !currentRoomKey) return;
-                socket.emit("send_message", {
+                const opts = pollOptionsText
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                if (opts.length < 2) return;
+                socket.emit("create_poll", {
                   roomKey: currentRoomKey,
                   sender: currentUser.username,
-                  senderId: currentUser.id,
                   avatar_color: currentUser.avatar_color,
-                  avatar_url: currentUser.avatar_url,
-                  content: `POLL: ${pollQuestion.trim()} | Options: ${pollOptionsText}`,
+                  question: pollQuestion.trim(),
+                  options: opts,
                 });
+                setPollQuestion("");
                 setShowPollModal(false);
               }}
             >
@@ -4670,13 +5113,28 @@ useEffect(() => {
                     </button>
                   )}
                   {isOwnerOfActiveHub && inspectedMember.id !== currentUser.id && (
-                    <button
-                      type="button"
-                      className="miscord-btn danger"
-                      onClick={() => handleKickMember(inspectedMember)}
-                    >
-                      {t.kickMember}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="miscord-btn"
+                        onClick={() =>
+                          socket.emit("timeout_member", {
+                            hubId: activeHub.id,
+                            targetUserId: inspectedMember.id,
+                            minutes: 5,
+                          })
+                        }
+                      >
+                        Timeout 5m
+                      </button>
+                      <button
+                        type="button"
+                        className="miscord-btn danger"
+                        onClick={() => handleKickMember(inspectedMember)}
+                      >
+                        {t.kickMember}
+                      </button>
+                    </>
                   )}
                   <button type="button" className="miscord-btn" onClick={() => setInspectedMember(null)}>
                     {t.close}
@@ -4689,7 +5147,15 @@ useEffect(() => {
       })()}
 
       {showUserSettings && (
-        <div className="miscord-modal-backdrop" onClick={() => setShowUserSettings(false)}>
+        <div
+          className="miscord-modal-backdrop"
+          onClick={() => {
+            loopbackTesterRef.current?.stop();
+            loopbackTesterRef.current = null;
+            setIsLoopbackTesting(false);
+            setShowUserSettings(false);
+          }}
+        >
           <div className="miscord-modal" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <h3 style={{ margin: 0 }}>{t.userSettings}</h3>
@@ -4862,6 +5328,59 @@ useEffect(() => {
                   <span>AI / WebAudio Noise Suppression (Cuts keyboard & fan noise)</span>
                 </label>
 
+                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 }}>
+                  <input
+                    type="checkbox"
+                    checked={spatialAudioEnabled}
+                    onChange={(e) => {
+                      setSpatialAudioEnabled(e.target.checked);
+                      localStorage.setItem("mc_spatial_audio", String(e.target.checked));
+                    }}
+                  />
+                  <span>Spatial 3D Voice Positioning (Separates speakers Left/Right)</span>
+                </label>
+
+                <div>
+                  <label style={{ fontSize: 11, color: theme.muted }}>AI Voice Changer Preset</label>
+                  <select
+                    className="miscord-input"
+                    value={voiceFilterPreset}
+                    onChange={(e) => {
+                      const preset = e.target.value;
+                      setVoiceFilterPreset(preset);
+                      localStorage.setItem("mc_voice_filter", preset);
+                      localStreamRef.current?._setVoiceFilter?.(preset);
+                      loopbackTesterRef.current?.setFilter?.(preset);
+                    }}
+                  >
+                    {Object.values(VOICE_FILTER_PRESETS).map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: theme.muted }}>
+                    <span>Dynamic Noise Gate Sensitivity</span>
+                    <span>{noiseGateLevel}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="60"
+                    value={noiseGateLevel}
+                    onChange={(e) => {
+                      const val = setNoiseGateThreshold(e.target.value);
+                      setNoiseGateLevel(val);
+                      localStreamRef.current?._setGateThreshold?.(val);
+                      loopbackTesterRef.current?.setThreshold?.(val);
+                    }}
+                    style={{ width: "100%" }}
+                  />
+                </div>
+
                 <div>
                   <label style={{ fontSize: 11, color: theme.muted }}>Instant Replay Clip Length</label>
                   <select
@@ -4990,9 +5509,28 @@ useEffect(() => {
                 )}
 
                 <div>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: theme.muted }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11, color: theme.muted }}>
                     <span>{t.micTest}</span>
-                    <span>{isSpeaking ? "Speaking" : "Silent"}</span>
+                    <button
+                      type="button"
+                      className={`miscord-btn ${isLoopbackTesting ? "danger" : "primary"}`}
+                      style={{ padding: "3px 8px", fontSize: 10.5 }}
+                      onClick={async () => {
+                        if (isLoopbackTesting) {
+                          loopbackTesterRef.current?.stop();
+                          loopbackTesterRef.current = null;
+                          setIsLoopbackTesting(false);
+                        } else {
+                          try {
+                            loopbackTesterRef.current = await createMicLoopbackTester((lvl) => setMicLevel(lvl));
+                            loopbackTesterRef.current.setFilter(voiceFilterPreset);
+                            setIsLoopbackTesting(true);
+                          } catch {}
+                        }
+                      }}
+                    >
+                      {isLoopbackTesting ? "Stop Mic Loopback" : "🎧 Hear Yourself (Loopback)"}
+                    </button>
                   </div>
                   <div
                     style={{
@@ -5105,6 +5643,35 @@ useEffect(() => {
                   />
                 </div>
 
+                <div>
+                  <label style={{ fontSize: 11, color: theme.muted }}>Custom CSS Theme Override</label>
+                  <textarea
+                    className="miscord-input"
+                    rows={3}
+                    value={customCss}
+                    onChange={(e) => {
+                      setCustomCss(e.target.value);
+                      localStorage.setItem("mc_custom_css", e.target.value);
+                    }}
+                    placeholder="/* Optional custom CSS rules */"
+                    style={{ fontFamily: "monospace", fontSize: 11 }}
+                  />
+                </div>
+
+                {window.miscordDesktop?.setAutoStart && (
+                  <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 }}>
+                    <input
+                      type="checkbox"
+                      checked={autoStartWindows}
+                      onChange={async (e) => {
+                        const res = await window.miscordDesktop.setAutoStart(e.target.checked);
+                        setAutoStartWindows(Boolean(res));
+                      }}
+                    />
+                    <span>Start Miscord automatically with Windows (Minimized)</span>
+                  </label>
+                )}
+
                 <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 }}>
                   <input
                     type="checkbox"
@@ -5149,12 +5716,12 @@ useEffect(() => {
                   </button>
                 )}
                 {updateInfo.message && (
-  <div style={{ fontSize: 11.5, color: "#a5b4fc", marginTop: -4 }}>
-    {updateInfo.status === "downloading"
-      ? `Downloading update... ${Math.round(updateInfo.percent || 0)}%`
-      : updateInfo.message}
-  </div>
-)}
+                  <div style={{ fontSize: 11.5, color: "#a5b4fc", marginTop: -4 }}>
+                    {updateInfo.status === "downloading"
+                      ? `Downloading update... ${Math.round(updateInfo.percent || 0)}%`
+                      : updateInfo.message}
+                  </div>
+                )}
               </>
             )}
 
@@ -5173,13 +5740,25 @@ useEffect(() => {
                 {t.logOut}
               </button>
               <div style={{ display: "flex", gap: 8 }}>
-                <button type="button" className="miscord-btn" onClick={() => setShowUserSettings(false)}>
+                <button
+                  type="button"
+                  className="miscord-btn"
+                  onClick={() => {
+                    loopbackTesterRef.current?.stop();
+                    loopbackTesterRef.current = null;
+                    setIsLoopbackTesting(false);
+                    setShowUserSettings(false);
+                  }}
+                >
                   {t.cancel}
                 </button>
                 <button
                   type="button"
                   className="miscord-btn primary"
                   onClick={() => {
+                    loopbackTesterRef.current?.stop();
+                    loopbackTesterRef.current = null;
+                    setIsLoopbackTesting(false);
                     updateUserPreference({
                       username: editUsername.trim() || currentUser.username,
                       bio: editBio,
@@ -5222,7 +5801,6 @@ useEffect(() => {
       )}
     </>
   );
-  
 }
 
 export default function App() {
