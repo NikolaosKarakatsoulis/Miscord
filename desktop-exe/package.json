@@ -1,6 +1,6 @@
 {
   "name": "miscord-desktop",
-  "version": "1.0.26",
+  "version": "1.0.27",
   "description": "Miscord Electron desktop client for Windows",
   "main": "main.js",
   "scripts": {
