@@ -2448,9 +2448,9 @@ function AppContent() {
     if (activeVoiceKeyRef.current) leaveVoiceRoom();
     try {
       const baseAudio = {
-        noiseSuppression: Boolean(noiseSuppressionEnabled),
+        noiseSuppression: true,
         echoCancellation: true,
-        autoGainControl: true,
+        autoGainControl: false,
         sampleRate: 48000,
         channelCount: 1,
       };
@@ -2458,12 +2458,7 @@ function AppContent() {
         ? { ...baseAudio, deviceId: { exact: selectedMicId } }
         : baseAudio;
       const rawStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints, video: false });
-      const stream = noiseSuppressionEnabled
-        ? createNoiseSuppressedAudioStream(rawStream, {
-            gateThreshold: noiseGateLevel,
-            voiceFilter: voiceFilterPreset,
-          })
-        : rawStream;
+      const stream = rawStream;
       const mode = localStorage.getItem("mc_voice_mode") || "vad";
       const track = stream.getAudioTracks()[0];
       if (track && mode === "ptt") {
