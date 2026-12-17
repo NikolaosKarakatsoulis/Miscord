@@ -33,6 +33,22 @@ const ICE_CONFIG = {
   iceServers: [
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
+    { urls: "stun:stun.relay.metered.ca:80" },
+    {
+      urls: "turn:global.relay.metered.ca:80",
+      username: "openrelayproject",
+      credential: "openrelayproject",
+    },
+    {
+      urls: "turn:global.relay.metered.ca:443",
+      username: "openrelayproject",
+      credential: "openrelayproject",
+    },
+    {
+      urls: "turn:global.relay.metered.ca:443?transport=tcp",
+      username: "openrelayproject",
+      credential: "openrelayproject",
+    },
   ],
 };
 
@@ -1799,27 +1815,26 @@ function AppContent() {
             });
           };
         } else if (event.track.kind === "audio") {
-          // Use WebAudio Gain + 3D Panning Controller (0% - 200% boost!)
-          if (remoteAudioCtrlsRef.current[targetSocketId]) {
-            remoteAudioCtrlsRef.current[targetSocketId].destroy();
+          const audioId = `audio-${targetSocketId}-${event.track.id}`;
+          let audioEl = document.getElementById(audioId);
+          if (!audioEl) {
+            audioEl = document.createElement("audio");
+            audioEl.id = audioId;
+            audioEl.autoplay = true;
+            audioEl.playsInline = true;
+            audioEl.style.display = "none";
+            document.body.appendChild(audioEl);
           }
-          const ctrl = createRemoteAudioController(incomingStream, {
-            volume: (userVolumes[targetSocketId] ?? 100) / 100,
-            pan: 0,
+          audioEl.srcObject = incomingStream;
+          audioEl.muted = false;
+          audioEl.volume = Math.min(1, (userVolumes[targetSocketId] ?? 100) / 100);
+          audioEl.play().catch(() => {
+            const unlock = () => {
+              audioEl.play().catch(() => {});
+              document.removeEventListener("click", unlock);
+            };
+            document.addEventListener("click", unlock);
           });
-          if (ctrl) {
-            remoteAudioCtrlsRef.current[targetSocketId] = ctrl;
-          } else {
-            const audioId = `audio-${targetSocketId}-${event.track.id}`;
-            let audioEl = document.getElementById(audioId);
-            if (!audioEl) {
-              audioEl = document.createElement("audio");
-              audioEl.id = audioId;
-              audioEl.autoplay = true;
-              document.body.appendChild(audioEl);
-            }
-            audioEl.srcObject = incomingStream;
-          }
         }
       };
 
