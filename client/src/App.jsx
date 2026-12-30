@@ -1203,6 +1203,10 @@ function AppContent() {
   const peersRef = useRef({});
   const videoSendersRef = useRef({});
   const activeVoiceKeyRef = useRef(null);
+  const userVolumesRef = useRef({});
+  useEffect(() => {
+    userVolumesRef.current = userVolumes;
+  }, [userVolumes]);
   const currentRoomKeyRef = useRef(null);
   const typingTimeoutRef = useRef(null);
   const pttPressedRef = useRef(false);
@@ -1732,7 +1736,7 @@ function AppContent() {
           }
           audioEl.srcObject = incomingStream;
           audioEl.muted = false;
-          audioEl.volume = Math.min(1, (userVolumes[targetSocketId] ?? 100) / 100);
+          audioEl.volume = Math.min(1, (userVolumesRef.current[targetSocketId] ?? 100) / 100);
           audioEl.play().catch(() => {
             const unlock = () => {
               audioEl.play().catch(() => {});
@@ -1787,12 +1791,17 @@ function AppContent() {
       if (!activeVoiceKeyRef.current) return;
       const pc = createPeer(from, false);
       try {
+        if (pc.signalingState !== "stable") {
+          await pc.setLocalDescription({ type: "rollback" }).catch(() => {});
+        }
         await pc.setRemoteDescription(new RTCSessionDescription(offer));
         const answer = await pc.createAnswer();
         answer.sdp = optimizeAudioSdp(answer.sdp);
         await pc.setLocalDescription(answer);
         socket.emit("voice_answer", { to: from, answer });
-      } catch {}
+      } catch (err) {
+        console.warn("voice_offer error:", err);
+      }
     };
 
     const onVoiceAnswer = async ({ from, answer }) => {
@@ -2247,7 +2256,9 @@ function AppContent() {
       }
       setIsSharingScreen(false);
       await syncOutboundMediaTracksToPeers();
-    } catch {}
+    } catch (err) {
+      console.warn("safeStopScreenShare error:", err);
+    }
   };
 
   const leaveVoiceRoom = () => {

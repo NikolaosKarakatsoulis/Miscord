@@ -1,594 +1,674 @@
-import React, { useEffect, useState } from "react";
-import "../styles/miscord-custom.css";
-import {
-  applyUiCssVars,
-  loadUiStore,
-  resolveHubConfig,
-  saveUiStore,
-} from "../uiCustomization";
-import CustomizeDrawer from "./CustomizeDrawer";
-import QuickSwitcherModal from "./QuickSwitcherModal";
-
-function getInitials(name = "") {
-  const parts = String(name).trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return "MC";
-  return parts
-    .slice(0, 2)
-    .map((p) => p[0].toUpperCase())
-    .join("");
-}
-
-function fileToDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
+import React, { useState, useRef, useEffect } from "react";
 
 export default function MiscordShell({
-  hubs = [],
-  activeHub = null,
-  unreadRoomKeys = [],
-  onSelectHub,
-  onCreateHub,
-  onOpenExplore,
-  onOpenInvite,
-  onOpenCustomize,
-  onOpenSettings,
-  onUpdateHub,
-  currentUser = { username: "User" },
-  channelsSlot,
-  chatSlot,
-  membersSlot,
-  onSelectChannel,
+  user = { id: "local", name: "User", status: "online" },
   channels = [],
-  windowControls = null,
+  activeChannelId,
+  onSelectChannel,
+  messages = [],
+  onSendMessage,
+  peers = [],
+  localStream,
+  screenStream,
+  isMuted = false,
+  isDeafened = false,
+  isSharingScreen = false,
+  onToggleMute,
+  onToggleDeafen,
+  onToggleScreenShare,
+  onOpenSettings,
+  onLeaveVoice,
+  connectedVoiceId,
 }) {
-  const userId = currentUser?.id || null;
-  const [uiStore, setUiStore] = useState(() => loadUiStore(userId));
-  const [customizeOpen, setCustomizeOpen] = useState(false);
-  const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [showRawJson, setShowRawJson] = useState(false);
-  const [isMobile, setIsMobile] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth <= 860 : false
-  );
-  const [mobileTab, setMobileTab] = useState("channels"); // "channels" | "chat" | "members"
+  const [draft, setDraft] = useState("");
+  const messagesEndRef = useRef(null);
+  const localVideoRef = useRef(null);
 
-  const [srvName, setSrvName] = useState("");
-  const [srvIcon, setSrvIcon] = useState("");
-  const [srvBanner, setSrvBanner] = useState("");
-  const [srvPrivacy, setSrvPrivacy] = useState("private");
+  const activeChannel =
+    channels.find((c) => c.id === activeChannelId) || channels[0] || null;
+  const isVoiceView = activeChannel?.type === "voice";
 
   useEffect(() => {
-    const onResize = () => setIsMobile(window.innerWidth <= 860);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length, activeChannelId]);
 
   useEffect(() => {
-    setUiStore(loadUiStore(userId));
-  }, [userId]);
-
-  useEffect(() => {
-    if (activeHub) {
-      setSrvName(activeHub.name || "");
-      setSrvIcon(activeHub.icon_url || "");
-      setSrvBanner(activeHub.banner_url || "");
-      setSrvPrivacy(activeHub.privacy || "private");
+    if (localVideoRef.current) {
+      localVideoRef.current.srcObject = screenStream || null;
     }
-  }, [activeHub?.id, activeHub?.name, activeHub?.icon_url, activeHub?.banner_url, activeHub?.privacy]);
+  }, [screenStream]);
 
-  const activeHubId = activeHub?.id || null;
-  const activeUi = resolveHubConfig(uiStore, activeHubId);
-
-  useEffect(() => {
-    applyUiCssVars(activeUi);
-  }, [activeUi]);
-
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setSwitcherOpen((v) => !v);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-
-  const updateHubUi = (patch) => {
-    setUiStore((prev) => {
-      const key = activeHubId || "__global__";
-      const next = {
-        ...prev,
-        byHub: {
-          ...(prev.byHub || {}),
-          [key]: {
-            ...((prev.byHub && prev.byHub[key]) || {}),
-            ...patch,
-          },
-        },
-      };
-      saveUiStore(next, userId);
-      return next;
-    });
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    const trimmed = draft.trim();
+    if (!trimmed || !onSendMessage) return;
+    onSendMessage(trimmed);
+    setDraft("");
   };
 
-  const saveUiAsGlobal = () => {
-    setUiStore((prev) => {
-      const next = { ...prev, global: { ...activeUi } };
-      saveUiStore(next, userId);
-      return next;
-    });
-  };
+  const textChannels = channels.filter((c) => c.type !== "voice");
+  const voiceChannels = channels.filter((c) => c.type === "voice");
 
-  const resetHubUi = () => {
-    if (!activeHubId) return;
-    setUiStore((prev) => {
-      const byHub = { ...(prev.byHub || {}) };
-      delete byHub[activeHubId];
-      const next = { ...prev, byHub };
-      saveUiStore(next, userId);
-      return next;
-    });
-  };
-
-  const handleSaveServerIdentity = () => {
-    if (!activeHub || !onUpdateHub) return;
-    onUpdateHub({
-      hubId: activeHub.id,
-      name: srvName.trim() || activeHub.name,
-      icon_url: srvIcon.trim(),
-      banner_url: srvBanner.trim(),
-      privacy: srvPrivacy,
-    });
-  };
-
-  const hasUnreadDms = unreadRoomKeys.some((k) => String(k).startsWith("dm:"));
-  const isElectronDesktop =
-    typeof window !== "undefined" && Boolean(window.miscordDesktop?.isDesktop);
-
-  const workspaceClass =
-    activeUi.layoutMode === "focus"
-      ? "mc-workspace mode-focus"
-      : activeUi.layoutMode === "stage"
-      ? "mc-workspace mode-stage"
-      : "mc-workspace";
-
-  // =========================================================
-  // DEDICATED IPHONE / MOBILE VIEW
-  // =========================================================
-  if (isMobile) {
-    return (
-      <div className="mc-root mc-iphone-app">
-        <header className="mc-mobile-header">
-          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-            {mobileTab !== "channels" ? (
-              <button
-                type="button"
-                className="mc-mobile-back-btn"
-                onClick={() => setMobileTab("channels")}
-                aria-label="Back to channels"
-              >
-                ←
-              </button>
-            ) : null}
-            <span className="mc-mobile-header-title">
-              {activeHub ? activeHub.name : "Direct Messages"}
-            </span>
-          </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            {onOpenExplore ? (
-              <button type="button" className="ghost-btn mc-mobile-pill" onClick={onOpenExplore}>
-                Explore
-              </button>
-            ) : null}
-            {onOpenInvite ? (
-              <button type="button" className="ghost-btn mc-mobile-pill" onClick={onOpenInvite}>
-                Invite
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="mc-user-chip"
-              onClick={() => onOpenSettings?.()}
-              title="Settings"
-            >
-              {currentUser?.avatar_url ? (
-                <img
-                  src={currentUser.avatar_url}
-                  alt={currentUser.username || "User"}
-                  className="mc-user-avatar"
-                />
-              ) : (
-                <span
-                  className="mc-user-avatar"
-                  style={{ backgroundColor: currentUser?.avatar_color || "#5865f2" }}
-                >
-                  {getInitials(currentUser?.username || "User")}
-                </span>
-              )}
-            </button>
-          </div>
-        </header>
-
-        <main className="mc-mobile-body">
-          {mobileTab === "channels" && (
-            <div className="mc-mobile-hub-split">
-              {/* Left Vertical Server Rail (Large Touch Targets for Thumb) */}
-              <nav className="mc-mobile-server-rail" aria-label="Servers">
-                <button
-                  type="button"
-                  className={`mc-mobile-srv-icon ${!activeHubId ? "active" : ""}`}
-                  onClick={() => onSelectHub?.(null)}
-                  title="Direct Messages"
-                >
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                  </svg>
-                  {hasUnreadDms && <span className="mc-unread-dot" />}
-                </button>
-
-                <div className="mc-mobile-rail-sep" />
-
-                {hubs.map((hub) => {
-                  const isActive = hub.id === activeHubId;
-                  const hasUnread = unreadRoomKeys.some((k) => String(k).startsWith(`${hub.id}:`));
-                  return (
-                    <button
-                      key={hub.id}
-                      type="button"
-                      className={`mc-mobile-srv-icon ${isActive ? "active" : ""}`}
-                      onClick={() => onSelectHub?.(hub.id)}
-                      title={hub.name}
-                    >
-                      {hub.icon_url ? (
-                        <img src={hub.icon_url} alt={hub.name} />
-                      ) : (
-                        getInitials(hub.name)
-                      )}
-                      {hasUnread && !isActive && <span className="mc-unread-dot" />}
-                    </button>
-                  );
-                })}
-
-                {onCreateHub ? (
-                  <button
-                    type="button"
-                    className="mc-mobile-srv-icon add"
-                    onClick={onCreateHub}
-                    title="Create Server"
-                  >
-                    +
-                  </button>
-                ) : null}
-              </nav>
-
-              {/* Right Channel List */}
-              {/* Right Channel List */}
-              <div
-                className="mc-panel mc-mobile-channel-pane"
-                onClick={(e) => {
-                  const btn = e.target.closest("button");
-                  if (btn && btn.dataset.navToChat === "true") {
-                    setMobileTab("chat");
-                  }
-                }}
-              >
-                {channelsSlot}
-              </div>
-            </div>
-          )}
-
-          {mobileTab === "chat" && (
-            <section className="mc-panel mc-mobile-full-pane" style={{ padding: 0, overflow: "hidden" }}>
-              {chatSlot}
-            </section>
-          )}
-
-          {mobileTab === "members" && (
-            <aside className="mc-panel mc-mobile-full-pane">{membersSlot}</aside>
-          )}
-        </main>
-
-        <nav className="mc-mobile-nav" aria-label="Mobile Navigation">
-          <button
-            type="button"
-            className={`mc-mobile-nav-btn ${mobileTab === "channels" ? "active" : ""}`}
-            onClick={() => setMobileTab("channels")}
-          >
-            <span>Servers & Channels</span>
-            {unreadRoomKeys.length > 0 && <span className="mc-mobile-dot" />}
-          </button>
-          <button
-            type="button"
-            className={`mc-mobile-nav-btn ${mobileTab === "chat" ? "active" : ""}`}
-            onClick={() => setMobileTab("chat")}
-          >
-            <span>Chat & Call</span>
-          </button>
-          <button
-            type="button"
-            className={`mc-mobile-nav-btn ${mobileTab === "members" ? "active" : ""}`}
-            onClick={() => setMobileTab("members")}
-          >
-            <span>Members</span>
-          </button>
-        </nav>
-      </div>
-    );
-  }
-
-  // =========================================================
-  // DESKTOP VIEW (Windows / macOS)
-  // =========================================================
   return (
-    <div className={`mc-root ${showRawJson ? "mc-show-json" : ""}`}>
-      <header className="mc-topbar">
-        <div className="no-drag" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span className="mc-brand-title" style={{ fontWeight: 700, fontSize: 13, letterSpacing: "-0.01em" }}>
-            Miscord
-          </span>
-          {onOpenExplore ? (
-            <button type="button" className="ghost-btn" onClick={onOpenExplore}>
-              Explore
-            </button>
-          ) : null}
-          {onOpenInvite ? (
-            <button type="button" className="ghost-btn" onClick={onOpenInvite}>
-              Invite
-            </button>
-          ) : null}
+    <div style={styles.root}>
+      {/* Sidebar */}
+      <aside className="liquid-panel" style={styles.sidebar}>
+        <div style={styles.brandRow}>
+          <span style={styles.brandDot} />
+          <span style={styles.brandTitle}>Miscord</span>
         </div>
 
-        <div className={`mc-top-dock-wrap ${activeUi.topDockPosition === "left" ? "left" : "center"}`}>
-          <div className="mc-dock-cluster no-drag">
-            <nav className="mc-dm-dock" aria-label="Direct Messages">
-              <button
-                type="button"
-                className={`mc-dm-btn ${!activeHubId ? "active" : ""}`}
-                title="Direct Messages & Friends"
-                onClick={() => onSelectHub?.(null)}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                </svg>
-                <span>DMs</span>
-                {hasUnreadDms && <span className="mc-unread-dot" />}
-              </button>
-            </nav>
-
-            <nav className="mc-server-dock" aria-label="Servers">
-              {hubs.map((hub) => {
-                const isActive = hub.id === activeHubId;
-                const hasUnread = unreadRoomKeys.some((k) => String(k).startsWith(`${hub.id}:`));
+        <div style={styles.channelScroll}>
+          {textChannels.length > 0 && (
+            <div style={styles.section}>
+              <div style={styles.sectionLabel}>TEXT CHANNELS</div>
+              {textChannels.map((ch) => {
+                const active = ch.id === activeChannelId;
                 return (
                   <button
-                    key={hub.id}
+                    key={ch.id}
                     type="button"
-                    className={`mc-srv-btn ${isActive ? "active" : ""}`}
-                    title={hub.name || "Server"}
-                    onClick={() => onSelectHub?.(hub.id)}
+                    onClick={() => onSelectChannel?.(ch.id)}
+                    style={{
+                      ...styles.channelBtn,
+                      ...(active ? styles.channelBtnActive : {}),
+                    }}
                   >
-                    {hub.icon_url ? (
-                      <img src={hub.icon_url} alt={hub.name || "Server"} />
-                    ) : (
-                      getInitials(hub.name)
-                    )}
-                    {hasUnread && !isActive && <span className="mc-unread-dot" />}
+                    <span style={styles.hash}>#</span>
+                    <span style={styles.channelName}>{ch.name}</span>
                   </button>
                 );
               })}
-              {onCreateHub ? (
-                <button
-                  type="button"
-                  className="mc-srv-btn"
-                  title="New Server"
-                  onClick={onCreateHub}
-                >
-                  +
-                </button>
-              ) : null}
-            </nav>
-          </div>
-        </div>
-
-        <div className="no-drag" style={{ display: "flex", alignItems: "center", gap: 8, position: "relative", zIndex: 60 }}>
-          <button
-            type="button"
-            className="mc-user-chip"
-            onClick={() => onOpenSettings?.()}
-            title="Miscord Settings"
-          >
-            {currentUser?.avatar_url ? (
-              <img
-                src={currentUser.avatar_url}
-                alt={currentUser.username || "User"}
-                className="mc-user-avatar"
-              />
-            ) : (
-              <span
-                className="mc-user-avatar"
-                style={{ backgroundColor: currentUser?.avatar_color || "#5865f2" }}
-              >
-                {getInitials(currentUser?.username || "User")}
-              </span>
-            )}
-            <span className="mc-user-meta">
-              <span className="mc-user-name">{currentUser?.username || "User"}</span>
-              <span className="mc-user-sub">Settings</span>
-            </span>
-          </button>
-
-          <button
-            type="button"
-            className="ghost-btn mc-srv-custom-btn"
-            onClick={() => {
-              onOpenCustomize?.();
-              setCustomizeOpen((v) => !v);
-            }}
-          >
-            <span className="mc-btn-title">Customize</span>
-            <span className="mc-btn-sub">Server UI</span>
-          </button>
-
-          {isElectronDesktop && windowControls ? (
-            <div className="no-drag mc-win-controls">
-              <button
-                type="button"
-                className="mc-win-btn"
-                title="Minimize"
-                aria-label="Minimize"
-                onClick={() => windowControls.onMinimize?.()}
-              >
-                <svg width="11" height="11" viewBox="0 0 12 12">
-                  <line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                className="mc-win-btn"
-                title="Maximize"
-                aria-label="Maximize"
-                onClick={() => windowControls.onMaximize?.()}
-              >
-                <svg width="11" height="11" viewBox="0 0 12 12">
-                  <rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                className="mc-win-btn mc-win-close"
-                title="Close"
-                aria-label="Close"
-                onClick={() => windowControls.onClose?.()}
-              >
-                <svg width="11" height="11" viewBox="0 0 12 12">
-                  <line x1="2.5" y1="2.5" x2="9.5" y2="9.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-                  <line x1="9.5" y1="2.5" x2="2.5" y2="9.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-                </svg>
-              </button>
             </div>
-          ) : null}
+          )}
+
+          {voiceChannels.length > 0 && (
+            <div style={styles.section}>
+              <div style={styles.sectionLabel}>VOICE CHANNELS</div>
+              {voiceChannels.map((ch) => {
+                const active = ch.id === activeChannelId;
+                const joined = ch.id === connectedVoiceId;
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    onClick={() => onSelectChannel?.(ch.id)}
+                    style={{
+                      ...styles.channelBtn,
+                      ...(active ? styles.channelBtnActive : {}),
+                    }}
+                  >
+                    <span style={styles.hash}>🔊</span>
+                    <span style={styles.channelName}>{ch.name}</span>
+                    {joined && <span style={styles.liveDot} />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
-      </header>
 
-      <main className={workspaceClass}>
-        <aside className="mc-panel no-drag mc-col-channels">{channelsSlot}</aside>
-        <section className="mc-panel no-drag mc-col-chat" style={{ padding: 0, overflow: "hidden" }}>
-          {chatSlot}
-        </section>
-        {activeUi.layoutMode !== "focus" ? (
-          <aside className="mc-panel no-drag mc-col-members">{membersSlot}</aside>
-        ) : null}
-      </main>
-
-      {customizeOpen && activeHub ? (
-        <div className="mc-server-identity-card no-drag">
-          <div style={{ fontSize: 12, fontWeight: 700 }}>Server Identity & Icon</div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            {srvIcon ? (
-              <img
-                src={srvIcon}
-                alt={srvName}
-                style={{ width: 42, height: 42, borderRadius: 10, objectFit: "cover", flexShrink: 0 }}
-              />
-            ) : (
-              <div
-                style={{
-                  width: 42,
-                  height: 42,
-                  borderRadius: 10,
-                  background: "#5865f2",
-                  display: "grid",
-                  placeItems: "center",
-                  fontWeight: 700,
-                  flexShrink: 0,
-                }}
-              >
-                {getInitials(srvName || "S")}
+        {/* Voice Connection Bar */}
+        {connectedVoiceId && (
+          <div style={styles.voiceStatusBar}>
+            <div>
+              <div style={styles.voiceConnectedText}>Voice Connected</div>
+              <div style={styles.voiceSubText}>
+                {channels.find((c) => c.id === connectedVoiceId)?.name || "Voice"}
               </div>
-            )}
-            <label className="miscord-btn" style={{ cursor: "pointer" }}>
-              Upload Icon
-              <input
-                type="file"
-                accept="image/*"
-                style={{ display: "none" }}
-                onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  if (f) setSrvIcon(await fileToDataUrl(f));
-                }}
-              />
-            </label>
-          </div>
-          <input
-            className="miscord-input"
-            value={srvName}
-            onChange={(e) => setSrvName(e.target.value)}
-            placeholder="Server Name"
-          />
-          <input
-            className="miscord-input"
-            value={srvIcon}
-            onChange={(e) => setSrvIcon(e.target.value)}
-            placeholder="Server Icon URL (https://...)"
-          />
-          <input
-            className="miscord-input"
-            value={srvBanner}
-            onChange={(e) => setSrvBanner(e.target.value)}
-            placeholder="Server Banner URL (optional)"
-          />
-          <select
-            className="miscord-input"
-            value={srvPrivacy}
-            onChange={(e) => setSrvPrivacy(e.target.value)}
-          >
-            <option value="private">Private</option>
-            <option value="request">Request to Join</option>
-            <option value="public">Public</option>
-          </select>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
+            </div>
             <button
               type="button"
-              className="miscord-btn"
-              onClick={() => setShowRawJson((v) => !v)}
+              onClick={onLeaveVoice}
+              className="liquid-btn"
+              style={styles.disconnectBtn}
+              title="Αποσύνδεση από το κανάλι"
             >
-              {showRawJson ? "Hide JSON" : "Advanced JSON"}
+              Leave
+            </button>
+          </div>
+        )}
+
+        {/* User Footer */}
+        <div style={styles.userBar}>
+          <div style={styles.userMeta}>
+            <div style={styles.avatar}>
+              {(user?.name || "U").slice(0, 1).toUpperCase()}
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={styles.userName}>{user?.name || "User"}</div>
+              <div style={styles.userStatus}>
+                {isDeafened
+                  ? "Deafened"
+                  : isMuted
+                  ? "Muted"
+                  : localStream
+                  ? "Live"
+                  : "Online"}
+              </div>
+            </div>
+          </div>
+
+          <div style={styles.userActions}>
+            <button
+              type="button"
+              onClick={onToggleMute}
+              className="liquid-btn"
+              style={{
+                ...styles.iconBtn,
+                backgroundColor: isMuted
+                  ? "rgba(237, 66, 69, 0.28)"
+                  : "rgba(255, 255, 255, 0.08)",
+              }}
+              title={isMuted ? "Unmute" : "Mute"}
+            >
+              {isMuted ? "🔇" : "🎤"}
             </button>
             <button
               type="button"
-              className="miscord-btn primary"
-              onClick={handleSaveServerIdentity}
+              onClick={onToggleDeafen}
+              className="liquid-btn"
+              style={{
+                ...styles.iconBtn,
+                backgroundColor: isDeafened
+                  ? "rgba(237, 66, 69, 0.28)"
+                  : "rgba(255, 255, 255, 0.08)",
+              }}
+              title={isDeafened ? "Undeafen" : "Deafen"}
             >
-              Apply Server
+              {isDeafened ? "🔕" : "🎧"}
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="liquid-btn"
+              style={styles.iconBtn}
+              title="Settings"
+            >
+              ⚙️
             </button>
           </div>
         </div>
-      ) : null}
+      </aside>
 
-      <CustomizeDrawer
-        open={customizeOpen}
-        onClose={() => setCustomizeOpen(false)}
-        hubName={activeHub?.name}
-        config={activeUi}
-        onUpdate={updateHubUi}
-        onResetHub={resetHubUi}
-        onApplyAllHubs={saveUiAsGlobal}
-      />
+      {/* Main Content */}
+      <main style={styles.main}>
+        <header className="liquid-panel" style={styles.header}>
+          <div style={styles.headerLeft}>
+            <span style={styles.headerIcon}>
+              {isVoiceView ? "🔊" : "#"}
+            </span>
+            <h1 style={styles.headerTitle}>
+              {activeChannel?.name || "general"}
+            </h1>
+          </div>
 
-      <QuickSwitcherModal
-        open={switcherOpen}
-        onClose={() => setSwitcherOpen(false)}
-        hubs={hubs}
-        channels={channels}
-        onSelectHub={(id) => onSelectHub?.(id)}
-        onSelectChannel={(id) => onSelectChannel?.(id)}
-      />
+          {isVoiceView && (
+            <button
+              type="button"
+              onClick={onToggleScreenShare}
+              className="liquid-btn"
+              style={{
+                ...styles.shareBtn,
+                backgroundColor: isSharingScreen
+                  ? "rgba(237, 66, 69, 0.3)"
+                  : "rgba(88, 101, 242, 0.35)",
+              }}
+            >
+              {isSharingScreen ? "Stop Share" : "Share Screen"}
+            </button>
+          )}
+        </header>
+
+        {isVoiceView ? (
+          <section style={styles.voiceStage}>
+            <div style={styles.videoGrid}>
+              {/* Screen Share Preview */}
+              {screenStream && (
+                <div className="liquid-panel" style={styles.screenCard}>
+                  <video
+                    ref={localVideoRef}
+                    autoPlay
+                    muted
+                    playsInline
+                    style={styles.videoEl}
+                  />
+                  <div style={styles.tileBadge}>Your Screen</div>
+                </div>
+              )}
+
+              {/* Local User Card */}
+              <div className="liquid-panel" style={styles.peerCard}>
+                <div style={styles.peerAvatar}>
+                  {(user?.name || "U").slice(0, 1).toUpperCase()}
+                </div>
+                <div style={styles.peerName}>
+                  {user?.name || "You"} (You)
+                </div>
+                <div style={styles.peerState}>
+                  {isMuted ? "Muted" : "Connected"}
+                </div>
+              </div>
+
+              {/* Remote Peers */}
+              {peers.map((peer) => (
+                <div key={peer.id} className="liquid-panel" style={styles.peerCard}>
+                  <div style={styles.peerAvatar}>
+                    {(peer.name || "P").slice(0, 1).toUpperCase()}
+                  </div>
+                  <div style={styles.peerName}>{peer.name || peer.id}</div>
+                  <div style={styles.peerState}>
+                    {peer.isMuted ? "Muted" : "In Call"}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : (
+          <section style={styles.chatArea}>
+            <div style={styles.messageList}>
+              {messages.length === 0 ? (
+                <div style={styles.emptyState}>
+                  Δεν υπάρχουν μηνύματα ακόμα στο #{activeChannel?.name || "general"}.
+                </div>
+              ) : (
+                messages.map((msg) => (
+                  <div key={msg.id} style={styles.messageRow}>
+                    <div style={styles.msgAvatar}>
+                      {(msg.author || "U").slice(0, 1).toUpperCase()}
+                    </div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={styles.msgMeta}>
+                        <span style={styles.msgAuthor}>{msg.author}</span>
+                        {msg.time && (
+                          <span style={styles.msgTime}>{msg.time}</span>
+                        )}
+                      </div>
+                      <div style={styles.msgText}>{msg.text}</div>
+                    </div>
+                  </div>
+                ))
+              )}
+              <div ref={messagesEndRef} />
+            </div>
+
+            <form
+              onSubmit={handleSubmit}
+              className="liquid-input-bar"
+              style={styles.inputBar}
+            >
+              <input
+                type="text"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder={`Μήνυμα στο #${activeChannel?.name || "general"}`}
+                style={styles.input}
+              />
+              <button
+                type="submit"
+                className="liquid-btn"
+                style={styles.sendBtn}
+              >
+                Send
+              </button>
+            </form>
+          </section>
+        )}
+      </main>
     </div>
   );
 }
+
+const styles = {
+  root: {
+    display: "flex",
+    width: "100%",
+    height: "100%",
+    background:
+      "radial-gradient(circle at 15% 15%, rgba(88,101,242,0.16), transparent 40%), radial-gradient(circle at 85% 85%, rgba(59,165,92,0.1), transparent 40%), #07080b",
+    color: "#f4f4f6",
+    overflow: "hidden",
+  },
+  sidebar: {
+    width: 260,
+    minWidth: 260,
+    display: "flex",
+    flexDirection: "column",
+    backgroundColor: "rgba(16, 18, 26, 0.72)",
+    borderRight: "1px solid rgba(255, 255, 255, 0.08)",
+  },
+  brandRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    padding: "18px 16px",
+    borderBottom: "1px solid rgba(255, 255, 255, 0.07)",
+  },
+  brandDot: {
+    width: 10,
+    height: 10,
+    borderRadius: "50%",
+    backgroundColor: "#5865f2",
+    boxShadow: "0 0 12px rgba(88,101,242,0.8)",
+  },
+  brandTitle: {
+    fontWeight: 700,
+    fontSize: 16,
+    letterSpacing: "0.02em",
+  },
+  channelScroll: {
+    flex: 1,
+    overflowY: "auto",
+    padding: "12px 10px",
+  },
+  section: {
+    marginBottom: 18,
+  },
+  sectionLabel: {
+    fontSize: 11,
+    fontWeight: 700,
+    letterSpacing: "0.06em",
+    color: "rgba(255,255,255,0.45)",
+    padding: "0 8px 6px",
+  },
+  channelBtn: {
+    width: "100%",
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    padding: "8px 10px",
+    marginBottom: 2,
+    border: "none",
+    borderRadius: 10,
+    background: "transparent",
+    color: "rgba(255,255,255,0.72)",
+    fontSize: 14,
+    cursor: "pointer",
+    textAlign: "left",
+  },
+  channelBtnActive: {
+    backgroundColor: "rgba(88, 101, 242, 0.22)",
+    color: "#ffffff",
+  },
+  hash: {
+    opacity: 0.65,
+    fontSize: 15,
+  },
+  channelName: {
+    flex: 1,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  liveDot: {
+    width: 7,
+    height: 7,
+    borderRadius: "50%",
+    backgroundColor: "#3ba55d",
+  },
+  voiceStatusBar: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    padding: "10px 12px",
+    borderTop: "1px solid rgba(255,255,255,0.08)",
+    backgroundColor: "rgba(59,165,92,0.12)",
+  },
+  voiceConnectedText: {
+    fontSize: 12,
+    fontWeight: 600,
+    color: "#57f287",
+  },
+  voiceSubText: {
+    fontSize: 11,
+    color: "rgba(255,255,255,0.65)",
+  },
+  disconnectBtn: {
+    padding: "5px 10px",
+    borderRadius: 8,
+    backgroundColor: "rgba(237, 66, 69, 0.28)",
+    color: "#fff",
+    fontSize: 12,
+    cursor: "pointer",
+  },
+  userBar: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    padding: "10px 12px",
+    borderTop: "1px solid rgba(255,255,255,0.08)",
+    backgroundColor: "rgba(10, 12, 18, 0.8)",
+  },
+  userMeta: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    minWidth: 0,
+  },
+  avatar: {
+    width: 32,
+    height: 32,
+    borderRadius: "50%",
+    backgroundColor: "#5865f2",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    fontWeight: 700,
+    fontSize: 13,
+    flexShrink: 0,
+  },
+  userName: {
+    fontSize: 13,
+    fontWeight: 600,
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+  userStatus: {
+    fontSize: 11,
+    color: "rgba(255,255,255,0.5)",
+  },
+  userActions: {
+    display: "flex",
+    gap: 6,
+    flexShrink: 0,
+  },
+  iconBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    color: "#fff",
+    cursor: "pointer",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    fontSize: 13,
+  },
+  main: {
+    flex: 1,
+    display: "flex",
+    flexDirection: "column",
+    minWidth: 0,
+    height: "100%",
+  },
+  header: {
+    height: 58,
+    padding: "0 20px",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "rgba(16, 18, 26, 0.6)",
+    borderBottom: "1px solid rgba(255,255,255,0.08)",
+    flexShrink: 0,
+  },
+  headerLeft: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+  },
+  headerIcon: {
+    opacity: 0.7,
+    fontSize: 18,
+  },
+  headerTitle: {
+    fontSize: 16,
+    fontWeight: 600,
+  },
+  shareBtn: {
+    padding: "7px 14px",
+    borderRadius: 10,
+    color: "#fff",
+    fontSize: 13,
+    fontWeight: 600,
+    cursor: "pointer",
+  },
+  chatArea: {
+    flex: 1,
+    display: "flex",
+    flexDirection: "column",
+    minHeight: 0,
+    padding: "16px 20px 20px",
+  },
+  messageList: {
+    flex: 1,
+    overflowY: "auto",
+    paddingRight: 6,
+    display: "flex",
+    flexDirection: "column",
+    gap: 14,
+  },
+  emptyState: {
+    margin: "auto",
+    color: "rgba(255,255,255,0.45)",
+    fontSize: 14,
+  },
+  messageRow: {
+    display: "flex",
+    gap: 12,
+    alignItems: "flex-start",
+  },
+  msgAvatar: {
+    width: 34,
+    height: 34,
+    borderRadius: "50%",
+    backgroundColor: "rgba(88,101,242,0.35)",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    fontWeight: 700,
+    fontSize: 13,
+    flexShrink: 0,
+  },
+  msgMeta: {
+    display: "flex",
+    alignItems: "baseline",
+    gap: 8,
+    marginBottom: 2,
+  },
+  msgAuthor: {
+    fontWeight: 600,
+    fontSize: 14,
+  },
+  msgTime: {
+    fontSize: 11,
+    color: "rgba(255,255,255,0.4)",
+  },
+  msgText: {
+    fontSize: 14,
+    lineHeight: 1.45,
+    color: "rgba(255,255,255,0.88)",
+    wordBreak: "break-word",
+  },
+  inputBar: {
+    marginTop: 14,
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    padding: "8px 10px 8px 14px",
+    borderRadius: 14,
+    backgroundColor: "rgba(20, 22, 31, 0.78)",
+  },
+  input: {
+    flex: 1,
+    border: "none",
+    outline: "none",
+    background: "transparent",
+    color: "#f4f4f6",
+    fontSize: 14,
+  },
+  sendBtn: {
+    padding: "8px 16px",
+    borderRadius: 10,
+    backgroundColor: "rgba(88, 101, 242, 0.45)",
+    color: "#fff",
+    fontWeight: 600,
+    fontSize: 13,
+    cursor: "pointer",
+  },
+  voiceStage: {
+    flex: 1,
+    padding: 20,
+    overflowY: "auto",
+  },
+  videoGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+    gap: 16,
+  },
+  screenCard: {
+    gridColumn: "1 / -1",
+    position: "relative",
+    borderRadius: 16,
+    overflow: "hidden",
+    backgroundColor: "rgba(10, 12, 18, 0.85)",
+    minHeight: 300,
+    maxHeight: "55vh",
+  },
+  videoEl: {
+    width: "100%",
+    height: "100%",
+    objectFit: "contain",
+    display: "block",
+  },
+  tileBadge: {
+    position: "absolute",
+    bottom: 12,
+    left: 12,
+    padding: "4px 10px",
+    borderRadius: 8,
+    backgroundColor: "rgba(0,0,0,0.6)",
+    fontSize: 12,
+    fontWeight: 600,
+  },
+  peerCard: {
+    borderRadius: 16,
+    padding: 24,
+    backgroundColor: "rgba(20, 22, 31, 0.65)",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    minHeight: 160,
+  },
+  peerAvatar: {
+    width: 56,
+    height: 56,
+    borderRadius: "50%",
+    backgroundColor: "#5865f2",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    fontSize: 22,
+    fontWeight: 700,
+  },
+  peerName: {
+    fontSize: 15,
+    fontWeight: 600,
+  },
+  peerState: {
+    fontSize: 12,
+    color: "rgba(255,255,255,0.55)",
+  },
+};
