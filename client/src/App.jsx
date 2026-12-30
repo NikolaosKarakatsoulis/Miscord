@@ -28,7 +28,7 @@ const socket = io(SERVER_URL, {
   reconnectionAttempts: Infinity,
   reconnectionDelay: 1000,
 });
-const APP_VERSION = "2.4.0";
+const APP_VERSION = "2.4.1";
 
 const ICE_CONFIG = {
   iceServers: [
@@ -370,7 +370,6 @@ function parseMessageContentAndAttachment(rawContent = "") {
     return { text: "", attachment: null, poll: null, lfg: safeJsonParse(raw.slice(10), null) };
   }
 
-  // Catch both "\n__MC_ATTACH__" and inline "__MC_ATTACH__"
   const idx = raw.indexOf("__MC_ATTACH__");
   if (idx !== -1) {
     const text = raw.slice(0, idx).trim();
@@ -390,7 +389,6 @@ function parseMessageContentAndAttachment(rawContent = "") {
     }
   }
 
-  // Catch raw data:image/... URLs pasted directly into chat
   if (/^data:image\/[a-zA-Z0-9+.-]+;base64,/i.test(raw)) {
     return {
       text: "",
@@ -400,7 +398,6 @@ function parseMessageContentAndAttachment(rawContent = "") {
     };
   }
 
-  // Catch truncated/raw base64 image blobs so they never spam the chat as code
   const looksLikeRawBase64Blob =
     raw.length > 260 &&
     !raw.includes(" ") &&
@@ -751,14 +748,21 @@ function RemoteStreamTile({ stream, label, volume = 1, muted = false, clipSecond
     const target = containerRef.current || videoRef.current;
     if (!target) return;
     try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
+      if (document.fullscreenElement || document.webkitFullscreenElement) {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
       } else if (target.requestFullscreen) {
         await target.requestFullscreen();
+      } else if (target.webkitRequestFullscreen) {
+        await target.webkitRequestFullscreen();
+      } else if (videoRef.current?.requestFullscreen) {
+        await videoRef.current.requestFullscreen();
       } else if (videoRef.current?.webkitEnterFullscreen) {
         videoRef.current.webkitEnterFullscreen();
       }
-    } catch {}
+    } catch {
+      videoRef.current?.requestFullscreen?.().catch(() => {});
+    }
   };
 
   const handlePip = async (e) => {
@@ -988,7 +992,7 @@ function VoiceWhiteboardModal({ open, onClose, board, onStroke, onNotesChange, o
 function AppContent() {
   const [updateInfo, setUpdateInfo] = useState({ status: "idle", message: "", percent: 0 });
   const [isConnected, setIsConnected] = useState(socket.connected);
-  const [voiceContextMenu, setVoiceContextMenu] = useState(null); // { x, y }
+  const [voiceContextMenu, setVoiceContextMenu] = useState(null);
   const [showBottomEmojiPicker, setShowBottomEmojiPicker] = useState(false);
 
   useEffect(() => {
@@ -1250,7 +1254,6 @@ function AppContent() {
     return () => window.removeEventListener("keydown", onGlobalKey);
   }, []);
 
-  // REAL Ping Measurement (HTTP round-trip to SERVER_URL)
   useEffect(() => {
     let cancelled = false;
     const measureRealPing = async () => {
@@ -2293,8 +2296,8 @@ function AppContent() {
     try {
       const baseAudio = {
         echoCancellation: { ideal: true },
-        noiseSuppression: { ideal: true },
-        autoGainControl: { ideal: false },
+        noiseSuppression: noiseSuppressionEnabled,
+        autoGainControl: false,
         sampleRate: 48000,
         sampleSize: 16,
         channelCount: 1,
@@ -2669,7 +2672,6 @@ function AppContent() {
                     )}
                   </div>
 
-                  {/* Minimal compact participants list under voice channel (right-click your name for controls!) */}
                   {isJoined && (
                     <div style={{ paddingLeft: 12, display: "flex", flexDirection: "column", gap: 4 }}>
                       <div
@@ -2772,6 +2774,37 @@ function AppContent() {
           </>
         )}
 
+        {activeVoiceKey && (
+          <div
+            style={{
+              marginTop: 8,
+              padding: "8px 10px",
+              borderRadius: 10,
+              background: "rgba(34, 197, 94, 0.12)",
+              border: "1px solid rgba(34, 197, 94, 0.35)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 10, fontWeight: 800, color: "#4ade80" }}>VOICE CONNECTED</div>
+              <div style={{ fontSize: 11.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {activeVoiceKey.split(":").pop()}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="miscord-btn danger"
+              style={{ padding: "5px 10px", fontSize: 11, fontWeight: 700, flexShrink: 0 }}
+              onClick={leaveVoiceRoom}
+            >
+              Leave
+            </button>
+          </div>
+        )}
+
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 4px 0" }}>
           <span style={{ fontSize: 10, fontWeight: 700, color: theme.muted }}>{t.directMessages}</span>
           <button
@@ -2810,7 +2843,6 @@ function AppContent() {
         })}
       </div>
 
-      {/* Bottom-left compact status bar: Real Ping + Quick Emoticons */}
       <div
         style={{
           marginTop: "auto",
@@ -3375,7 +3407,17 @@ function AppContent() {
         const role = getMemberRole(m);
         const lvl = m.progression?.level || 1;
         return (
-          <div key={m.id} onClick={() => setInspectedMember(m)} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 6px", cursor: "pointer", fontSize: 12 }}>
+          <div
+            key={m.id}
+            onClick={() => setInspectedMember(m)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (m.id === currentUser.id && activeVoiceKey) openMyVoiceContextMenu(e);
+              else setInspectedMember(m);
+            }}
+            style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 6px", cursor: "pointer", fontSize: 12 }}
+          >
             <AvatarBadge user={m} size={24} status={m.effectiveStatus} />
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
@@ -3397,7 +3439,16 @@ function AppContent() {
       {offlineMembers.map((m) => {
         const role = getMemberRole(m);
         return (
-          <div key={m.id} onClick={() => setInspectedMember(m)} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 6px", cursor: "pointer", fontSize: 12, opacity: 0.58 }}>
+          <div
+            key={m.id}
+            onClick={() => setInspectedMember(m)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setInspectedMember(m);
+            }}
+            style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 6px", cursor: "pointer", fontSize: 12, opacity: 0.58 }}
+          >
             <AvatarBadge user={m} size={24} status="offline" />
             <span style={{ flex: 1, color: role?.color || undefined }}>{m.username}</span>
           </div>
@@ -3445,7 +3496,6 @@ function AppContent() {
         windowControls={windowControls}
       />
 
-      {/* Right-Click Floating Voice Controls Menu (Vertical Column) */}
       {voiceContextMenu && (
         <div
           onClick={(e) => e.stopPropagation()}
@@ -3897,6 +3947,18 @@ function AppContent() {
 
             {settingsTab === "voice" && (
               <>
+                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 }}>
+                  <input
+                    type="checkbox"
+                    checked={noiseSuppressionEnabled}
+                    onChange={(e) => {
+                      const val = e.target.checked;
+                      setNoiseSuppressionEnabled(val);
+                      localStorage.setItem("mc_noise_suppression", String(val));
+                    }}
+                  />
+                  <span>Noise Suppression / Cancellation</span>
+                </label>
                 <div>
                   <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: theme.muted }}>
                     <span>Mic Sensitivity / Noise Gate</span>
@@ -3985,6 +4047,41 @@ function AppContent() {
                   <input type="checkbox" checked={editCompact} onChange={(e) => setEditCompact(e.target.checked)} />
                   <span>{t.compactMessages}</span>
                 </label>
+                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 }}>
+                  <input
+                    type="checkbox"
+                    checked={desktopNotifsEnabled}
+                    onChange={(e) => {
+                      const val = e.target.checked;
+                      setDesktopNotifsEnabled(val);
+                      localStorage.setItem("mc_desktop_notifs", String(val));
+                    }}
+                  />
+                  <span>{t.desktopNotifs}</span>
+                </label>
+                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 }}>
+                  <input
+                    type="checkbox"
+                    checked={editSounds}
+                    onChange={(e) => setEditSounds(e.target.checked)}
+                  />
+                  <span>{t.soundEffects}</span>
+                </label>
+                <button
+                  type="button"
+                  className="miscord-btn primary"
+                  style={{ marginTop: 6 }}
+                  onClick={() => {
+                    if (window.miscordDesktop?.checkForUpdates) {
+                      window.miscordDesktop.checkForUpdates();
+                      showToast(activeLang === "el" ? "Έλεγχος για ενημερώσεις..." : "Checking for updates...");
+                    } else {
+                      showToast(activeLang === "el" ? "Δεν είσαι στην desktop έκδοση." : "Available in desktop app only.");
+                    }
+                  }}
+                >
+                  🔄 {t.checkUpdates} (v{desktopVersion})
+                </button>
               </>
             )}
 
