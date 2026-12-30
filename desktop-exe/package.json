@@ -1,10 +1,6 @@
 {
   "name": "miscord-desktop",
-<<<<<<< HEAD
-  "version": "1.0.28",
-=======
   "version": "2.4.0",
->>>>>>> d6f5d4f (Release v2.4.0: clean voice menu, real ping, base64 image fix, fullscreen share)
   "description": "Miscord Electron desktop client for Windows",
   "main": "main.js",
   "scripts": {
