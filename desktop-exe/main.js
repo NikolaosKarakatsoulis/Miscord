@@ -83,8 +83,8 @@ function createWindow() {
   if (isDev) {
     mainWindow.loadURL("http://localhost:5173");
   } else {
-    mainWindow.loadFile(path.join(__dirname, "../client/dist/index.html"));
-  }
+  mainWindow.loadURL("https://miscord-nine.vercel.app");
+}
 
   mainWindow.webContents.on("render-process-gone", (_event, details) => {
     if (details.reason !== "clean-exit" && mainWindow && !mainWindow.isDestroyed()) {
