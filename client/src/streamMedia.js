@@ -1,3 +1,4 @@
+import { RnnoiseWorkletNode } from "@timephy/rnnoise-wasm";
 export const STREAM_QUALITY_PRESETS = {
   "720p": { label: "720p 30 FPS (Smooth)", width: 1280, height: 720, fps: 30, maxBitrate: 2500000 },
   "1080p": { label: "1080p 60 FPS (HD)", width: 1920, height: 1080, fps: 60, maxBitrate: 6000000 },
@@ -360,7 +361,6 @@ export function createRollingClipRecorder(stream, seconds = 30) {
     },
   };
 }
-import { RnnoiseWorkletNode, loadRnnoise } from "@timephy/rnnoise-wasm";
 
 let rnnoiseWasmBinary = null;
 
@@ -375,10 +375,10 @@ export async function createDiscordAudioStream(rawStream) {
   }
 
   if (!rnnoiseWasmBinary) {
-    rnnoiseWasmBinary = await loadRnnoise({
-      url: "https://cdn.jsdelivr.net/npm/@timephy/rnnoise-wasm/dist/rnnoise.wasm",
-      simdUrl: "https://cdn.jsdelivr.net/npm/@timephy/rnnoise-wasm/dist/rnnoise_simd.wasm",
-    });
+    const res = await fetch(
+      "https://cdn.jsdelivr.net/npm/@timephy/rnnoise-wasm/dist/rnnoise.wasm"
+    );
+    rnnoiseWasmBinary = await res.arrayBuffer();
   }
 
   await audioCtx.audioWorklet.addModule(
