@@ -1,5 +1,3 @@
-import { RnnoiseWorkletNode } from "@timephy/rnnoise-wasm";
-
 export const STREAM_QUALITY_PRESETS = {
   "720p": { label: "720p 30 FPS (Smooth)", width: 1280, height: 720, fps: 30, maxBitrate: 2500000 },
   "1080p": { label: "1080p 60 FPS (HD)", width: 1920, height: 1080, fps: 60, maxBitrate: 6000000 },
@@ -363,47 +361,6 @@ export function createRollingClipRecorder(stream, seconds = 30) {
   };
 }
 
-let rnnoiseWasmBinary = null;
-
 export async function createDiscordAudioStream(rawStream) {
-  try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return rawStream;
-
-    const audioCtx = new AudioCtx({
-      sampleRate: 48000,
-      latencyHint: "interactive",
-    });
-
-    if (audioCtx.state === "suspended") {
-      await audioCtx.resume();
-    }
-
-    if (!rnnoiseWasmBinary) {
-      const res = await fetch(
-        "https://cdn.jsdelivr.net/npm/@timephy/rnnoise-wasm/dist/rnnoise.wasm"
-      );
-      if (!res.ok) throw new Error("Failed to load RNNoise WASM");
-      rnnoiseWasmBinary = await res.arrayBuffer();
-    }
-
-    await audioCtx.audioWorklet.addModule(
-      "https://cdn.jsdelivr.net/npm/@timephy/rnnoise-wasm/dist/workletProcessor.js"
-    );
-
-    const source = audioCtx.createMediaStreamSource(rawStream);
-    const rnnoiseNode = new RnnoiseWorkletNode(audioCtx, {
-      maxChannels: 1,
-      wasmBinary: rnnoiseWasmBinary,
-    });
-    const destination = audioCtx.createMediaStreamDestination();
-
-    source.connect(rnnoiseNode);
-    rnnoiseNode.connect(destination);
-
-    return destination.stream;
-  } catch (err) {
-    console.warn("RNNoise fallback to rawStream:", err);
-    return rawStream;
-  }
+  return createNoiseSuppressedAudioStream(rawStream);
 }
