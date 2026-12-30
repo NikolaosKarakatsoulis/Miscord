@@ -1881,17 +1881,24 @@ function AppContent() {
       }
     };
 
-    const onVoiceOffer = async ({ from, offer }) => {
-      if (!activeVoiceKeyRef.current) return;
-      const pc = createPeer(from, false);
-      try {
-        await pc.setRemoteDescription(new RTCSessionDescription(offer));
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        socket.emit("voice_answer", { to: from, answer });
-      } catch {}
-    };
+    const optimizeAudioSdp = (sdp) => {
+  return sdp.replace(
+    /a=fmtp:111 (.*)/g,
+    "a=fmtp:111 $1;maxaveragebitrate=96000;stereo=0;useinbandfec=1;usedtx=0"
+  );
+};
 
+const onVoiceOffer = async ({ from, offer }) => {
+  if (!activeVoiceKeyRef.current) return;
+  const pc = createPeer(from, false);
+  try {
+    await pc.setRemoteDescription(new RTCSessionDescription(offer));
+    const answer = await pc.createAnswer();
+    answer.sdp = optimizeAudioSdp(answer.sdp);
+    await pc.setLocalDescription(answer);
+    socket.emit("voice_answer", { to: from, answer });
+  } catch {}
+};
     const onVoiceAnswer = async ({ from, answer }) => {
       const pc = peersRef.current[from];
       if (!pc) return;
@@ -2448,10 +2455,11 @@ function AppContent() {
     if (activeVoiceKeyRef.current) leaveVoiceRoom();
     try {
       const baseAudio = {
-        noiseSuppression: true,
-        echoCancellation: true,
-        autoGainControl: false,
+        echoCancellation: { ideal: true },
+        noiseSuppression: { ideal: true },
+        autoGainControl: { ideal: false },
         sampleRate: 48000,
+        sampleSize: 16,
         channelCount: 1,
       };
       const audioConstraints = selectedMicId

@@ -360,3 +360,40 @@ export function createRollingClipRecorder(stream, seconds = 30) {
     },
   };
 }
+import { RnnoiseWorkletNode, loadRnnoise } from "@timephy/rnnoise-wasm";
+
+let rnnoiseWasmBinary = null;
+
+export async function createDiscordAudioStream(rawStream) {
+  const audioCtx = new (window.AudioContext || window.webkitAudioContext)({
+    sampleRate: 48000,
+    latencyHint: "interactive",
+  });
+
+  if (audioCtx.state === "suspended") {
+    await audioCtx.resume();
+  }
+
+  if (!rnnoiseWasmBinary) {
+    rnnoiseWasmBinary = await loadRnnoise({
+      url: "https://cdn.jsdelivr.net/npm/@timephy/rnnoise-wasm/dist/rnnoise.wasm",
+      simdUrl: "https://cdn.jsdelivr.net/npm/@timephy/rnnoise-wasm/dist/rnnoise_simd.wasm",
+    });
+  }
+
+  await audioCtx.audioWorklet.addModule(
+    "https://cdn.jsdelivr.net/npm/@timephy/rnnoise-wasm/dist/workletProcessor.js"
+  );
+
+  const source = audioCtx.createMediaStreamSource(rawStream);
+  const rnnoiseNode = new RnnoiseWorkletNode(audioCtx, {
+    maxChannels: 1,
+    wasmBinary: rnnoiseWasmBinary,
+  });
+  const destination = audioCtx.createMediaStreamDestination();
+
+  source.connect(rnnoiseNode);
+  rnnoiseNode.connect(destination);
+
+  return destination.stream;
+}
