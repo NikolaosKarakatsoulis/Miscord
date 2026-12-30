@@ -1,320 +1,208 @@
-import React, { useState, useRef, useEffect } from "react";
+import React from "react";
 
 export default function MiscordShell({
-  user = { id: "local", name: "User", status: "online" },
-  channels = [],
-  activeChannelId,
-  onSelectChannel,
-  messages = [],
-  onSendMessage,
-  peers = [],
-  localStream,
-  screenStream,
-  isMuted = false,
-  isDeafened = false,
-  isSharingScreen = false,
-  onToggleMute,
-  onToggleDeafen,
-  onToggleScreenShare,
+  hubs = [],
+  activeHub = null,
+  unreadRoomKeys = [],
+  onSelectHub,
+  onCreateHub,
+  onOpenExplore,
+  onOpenInvite,
   onOpenSettings,
-  onLeaveVoice,
-  connectedVoiceId,
+  currentUser = null,
+  channelsSlot = null,
+  chatSlot = null,
+  membersSlot = null,
+  windowControls = null,
 }) {
-  const [draft, setDraft] = useState("");
-  const messagesEndRef = useRef(null);
-  const localVideoRef = useRef(null);
-
-  const activeChannel =
-    channels.find((c) => c.id === activeChannelId) || channels[0] || null;
-  const isVoiceView = activeChannel?.type === "voice";
-
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, activeChannelId]);
-
-  useEffect(() => {
-    if (localVideoRef.current) {
-      localVideoRef.current.srcObject = screenStream || null;
-    }
-  }, [screenStream]);
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    const trimmed = draft.trim();
-    if (!trimmed || !onSendMessage) return;
-    onSendMessage(trimmed);
-    setDraft("");
-  };
-
-  const textChannels = channels.filter((c) => c.type !== "voice");
-  const voiceChannels = channels.filter((c) => c.type === "voice");
+  const hasUnreadInHub = (hubId) =>
+    unreadRoomKeys.some((k) => String(k).startsWith(`${hubId}:`));
 
   return (
     <div style={styles.root}>
-      {/* Sidebar */}
-      <aside className="liquid-panel" style={styles.sidebar}>
-        <div style={styles.brandRow}>
-          <span style={styles.brandDot} />
-          <span style={styles.brandTitle}>Miscord</span>
-        </div>
-
-        <div style={styles.channelScroll}>
-          {textChannels.length > 0 && (
-            <div style={styles.section}>
-              <div style={styles.sectionLabel}>TEXT CHANNELS</div>
-              {textChannels.map((ch) => {
-                const active = ch.id === activeChannelId;
-                return (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    onClick={() => onSelectChannel?.(ch.id)}
-                    style={{
-                      ...styles.channelBtn,
-                      ...(active ? styles.channelBtnActive : {}),
-                    }}
-                  >
-                    <span style={styles.hash}>#</span>
-                    <span style={styles.channelName}>{ch.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {voiceChannels.length > 0 && (
-            <div style={styles.section}>
-              <div style={styles.sectionLabel}>VOICE CHANNELS</div>
-              {voiceChannels.map((ch) => {
-                const active = ch.id === activeChannelId;
-                const joined = ch.id === connectedVoiceId;
-                return (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    onClick={() => onSelectChannel?.(ch.id)}
-                    style={{
-                      ...styles.channelBtn,
-                      ...(active ? styles.channelBtnActive : {}),
-                    }}
-                  >
-                    <span style={styles.hash}>🔊</span>
-                    <span style={styles.channelName}>{ch.name}</span>
-                    {joined && <span style={styles.liveDot} />}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Voice Connection Bar */}
-        {connectedVoiceId && (
-          <div style={styles.voiceStatusBar}>
-            <div>
-              <div style={styles.voiceConnectedText}>Voice Connected</div>
-              <div style={styles.voiceSubText}>
-                {channels.find((c) => c.id === connectedVoiceId)?.name || "Voice"}
-              </div>
-            </div>
+      {/* Desktop Window Titlebar (μόνο στο Electron) */}
+      {windowControls && (
+        <div style={styles.titleBar}>
+          <div style={styles.titleBarBrand}>Miscord</div>
+          <div style={styles.titleBarControls}>
             <button
               type="button"
-              onClick={onLeaveVoice}
-              className="liquid-btn"
-              style={styles.disconnectBtn}
-              title="Αποσύνδεση από το κανάλι"
+              style={styles.winBtn}
+              onClick={windowControls.onMinimize}
+              title="Minimize"
             >
-              Leave
+              —
+            </button>
+            <button
+              type="button"
+              style={styles.winBtn}
+              onClick={windowControls.onMaximize}
+              title="Maximize"
+            >
+              □
+            </button>
+            <button
+              type="button"
+              style={{ ...styles.winBtn, ...styles.winCloseBtn }}
+              onClick={windowControls.onClose}
+              title="Close"
+            >
+              ✕
             </button>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* User Footer */}
-        <div style={styles.userBar}>
-          <div style={styles.userMeta}>
-            <div style={styles.avatar}>
-              {(user?.name || "U").slice(0, 1).toUpperCase()}
-            </div>
-            <div style={{ minWidth: 0 }}>
-              <div style={styles.userName}>{user?.name || "User"}</div>
-              <div style={styles.userStatus}>
-                {isDeafened
-                  ? "Deafened"
-                  : isMuted
-                  ? "Muted"
-                  : localStream
-                  ? "Live"
-                  : "Online"}
-              </div>
-            </div>
+      <div style={styles.workspace}>
+        {/* 1. Server / Hub Rail (Αριστερή στήλη εικονιδίων) */}
+        <nav style={styles.hubRail}>
+          {/* Home / DMs */}
+          <button
+            type="button"
+            onClick={() => onSelectHub?.("")}
+            title="Direct Messages & Friends"
+            style={{
+              ...styles.hubIconBtn,
+              ...(activeHub ? {} : styles.hubIconActive),
+              backgroundColor: activeHub ? "rgba(255,255,255,0.08)" : "#5865f2",
+            }}
+          >
+            M
+          </button>
+
+          <div style={styles.railDivider} />
+
+          {/* Λίστα Servers */}
+          <div style={styles.hubListScroll}>
+            {hubs.map((hub) => {
+              const isActive = activeHub?.id === hub.id;
+              const unread = !isActive && hasUnreadInHub(hub.id);
+              return (
+                <div key={hub.id} style={styles.hubItemWrap}>
+                  {(isActive || unread) && (
+                    <span
+                      style={{
+                        ...styles.hubIndicator,
+                        height: isActive ? 32 : 8,
+                      }}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onSelectHub?.(hub.id)}
+                    title={hub.name}
+                    style={{
+                      ...styles.hubIconBtn,
+                      ...(isActive ? styles.hubIconActive : {}),
+                      backgroundColor: hub.accent_color || "rgba(255,255,255,0.08)",
+                    }}
+                  >
+                    {hub.icon_url ? (
+                      <img
+                        src={hub.icon_url}
+                        alt={hub.name}
+                        style={styles.hubIconImg}
+                      />
+                    ) : (
+                      (hub.name || "S").slice(0, 1).toUpperCase()
+                    )}
+                  </button>
+                </div>
+              );
+            })}
           </div>
 
-          <div style={styles.userActions}>
-            <button
-              type="button"
-              onClick={onToggleMute}
-              className="liquid-btn"
-              style={{
-                ...styles.iconBtn,
-                backgroundColor: isMuted
-                  ? "rgba(237, 66, 69, 0.28)"
-                  : "rgba(255, 255, 255, 0.08)",
-              }}
-              title={isMuted ? "Unmute" : "Mute"}
-            >
-              {isMuted ? "🔇" : "🎤"}
-            </button>
-            <button
-              type="button"
-              onClick={onToggleDeafen}
-              className="liquid-btn"
-              style={{
-                ...styles.iconBtn,
-                backgroundColor: isDeafened
-                  ? "rgba(237, 66, 69, 0.28)"
-                  : "rgba(255, 255, 255, 0.08)",
-              }}
-              title={isDeafened ? "Undeafen" : "Deafen"}
-            >
-              {isDeafened ? "🔕" : "🎧"}
-            </button>
+          <div style={styles.railDivider} />
+
+          {/* Create & Explore */}
+          <button
+            type="button"
+            onClick={onCreateHub}
+            title="Create a Server"
+            style={{ ...styles.hubIconBtn, ...styles.actionIconBtn }}
+          >
+            +
+          </button>
+          <button
+            type="button"
+            onClick={onOpenExplore}
+            title="Explore Servers"
+            style={{ ...styles.hubIconBtn, ...styles.actionIconBtn }}
+          >
+            🧭
+          </button>
+        </nav>
+
+        {/* 2. Channels Sidebar (Δεύτερη στήλη) */}
+        <aside style={styles.channelsSidebar}>
+          <div style={styles.hubHeader}>
+            <span style={styles.hubHeaderTitle}>
+              {activeHub ? activeHub.name : "Direct Messages"}
+            </span>
+            {activeHub && (
+              <button
+                type="button"
+                onClick={onOpenInvite}
+                title="Invite Friends"
+                style={styles.headerMiniBtn}
+              >
+                +
+              </button>
+            )}
+          </div>
+
+          <div style={styles.channelsBody}>{channelsSlot}</div>
+
+          {/* User Bar κάτω αριστερά */}
+          <div style={styles.userFooter}>
+            <div style={styles.userInfo}>
+              {currentUser?.avatar_url ? (
+                <img
+                  src={currentUser.avatar_url}
+                  alt={currentUser.username}
+                  style={styles.userAvatarImg}
+                />
+              ) : (
+                <div
+                  style={{
+                    ...styles.userAvatarFallback,
+                    backgroundColor: currentUser?.avatar_color || "#5865f2",
+                  }}
+                >
+                  {(currentUser?.username || "U").slice(0, 1).toUpperCase()}
+                </div>
+              )}
+              <div style={{ minWidth: 0 }}>
+                <div style={styles.userName}>
+                  {currentUser?.username || "User"}
+                </div>
+                <div style={styles.userStatus}>
+                  {currentUser?.custom_status ||
+                    currentUser?.presence_status ||
+                    "online"}
+                </div>
+              </div>
+            </div>
+
             <button
               type="button"
               onClick={onOpenSettings}
-              className="liquid-btn"
-              style={styles.iconBtn}
               title="Settings"
+              style={styles.settingsBtn}
             >
               ⚙️
             </button>
           </div>
-        </div>
-      </aside>
+        </aside>
 
-      {/* Main Content */}
-      <main style={styles.main}>
-        <header className="liquid-panel" style={styles.header}>
-          <div style={styles.headerLeft}>
-            <span style={styles.headerIcon}>
-              {isVoiceView ? "🔊" : "#"}
-            </span>
-            <h1 style={styles.headerTitle}>
-              {activeChannel?.name || "general"}
-            </h1>
-          </div>
+        {/* 3. Main Chat Area */}
+        <main style={styles.chatMain}>{chatSlot}</main>
 
-          {isVoiceView && (
-            <button
-              type="button"
-              onClick={onToggleScreenShare}
-              className="liquid-btn"
-              style={{
-                ...styles.shareBtn,
-                backgroundColor: isSharingScreen
-                  ? "rgba(237, 66, 69, 0.3)"
-                  : "rgba(88, 101, 242, 0.35)",
-              }}
-            >
-              {isSharingScreen ? "Stop Share" : "Share Screen"}
-            </button>
-          )}
-        </header>
-
-        {isVoiceView ? (
-          <section style={styles.voiceStage}>
-            <div style={styles.videoGrid}>
-              {/* Screen Share Preview */}
-              {screenStream && (
-                <div className="liquid-panel" style={styles.screenCard}>
-                  <video
-                    ref={localVideoRef}
-                    autoPlay
-                    muted
-                    playsInline
-                    style={styles.videoEl}
-                  />
-                  <div style={styles.tileBadge}>Your Screen</div>
-                </div>
-              )}
-
-              {/* Local User Card */}
-              <div className="liquid-panel" style={styles.peerCard}>
-                <div style={styles.peerAvatar}>
-                  {(user?.name || "U").slice(0, 1).toUpperCase()}
-                </div>
-                <div style={styles.peerName}>
-                  {user?.name || "You"} (You)
-                </div>
-                <div style={styles.peerState}>
-                  {isMuted ? "Muted" : "Connected"}
-                </div>
-              </div>
-
-              {/* Remote Peers */}
-              {peers.map((peer) => (
-                <div key={peer.id} className="liquid-panel" style={styles.peerCard}>
-                  <div style={styles.peerAvatar}>
-                    {(peer.name || "P").slice(0, 1).toUpperCase()}
-                  </div>
-                  <div style={styles.peerName}>{peer.name || peer.id}</div>
-                  <div style={styles.peerState}>
-                    {peer.isMuted ? "Muted" : "In Call"}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-        ) : (
-          <section style={styles.chatArea}>
-            <div style={styles.messageList}>
-              {messages.length === 0 ? (
-                <div style={styles.emptyState}>
-                  Δεν υπάρχουν μηνύματα ακόμα στο #{activeChannel?.name || "general"}.
-                </div>
-              ) : (
-                messages.map((msg) => (
-                  <div key={msg.id} style={styles.messageRow}>
-                    <div style={styles.msgAvatar}>
-                      {(msg.author || "U").slice(0, 1).toUpperCase()}
-                    </div>
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={styles.msgMeta}>
-                        <span style={styles.msgAuthor}>{msg.author}</span>
-                        {msg.time && (
-                          <span style={styles.msgTime}>{msg.time}</span>
-                        )}
-                      </div>
-                      <div style={styles.msgText}>{msg.text}</div>
-                    </div>
-                  </div>
-                ))
-              )}
-              <div ref={messagesEndRef} />
-            </div>
-
-            <form
-              onSubmit={handleSubmit}
-              className="liquid-input-bar"
-              style={styles.inputBar}
-            >
-              <input
-                type="text"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder={`Μήνυμα στο #${activeChannel?.name || "general"}`}
-                style={styles.input}
-              />
-              <button
-                type="submit"
-                className="liquid-btn"
-                style={styles.sendBtn}
-              >
-                Send
-              </button>
-            </form>
-          </section>
-        )}
-      </main>
+        {/* 4. Members Sidebar (Δεξιά στήλη) */}
+        <aside style={styles.membersSidebar}>
+          <div style={styles.membersScroll}>{membersSlot}</div>
+        </aside>
+      </div>
     </div>
   );
 }
@@ -322,353 +210,249 @@ export default function MiscordShell({
 const styles = {
   root: {
     display: "flex",
-    width: "100%",
-    height: "100%",
-    background:
-      "radial-gradient(circle at 15% 15%, rgba(88,101,242,0.16), transparent 40%), radial-gradient(circle at 85% 85%, rgba(59,165,92,0.1), transparent 40%), #07080b",
-    color: "#f4f4f6",
+    flexDirection: "column",
+    width: "100vw",
+    height: "100dvh",
+    backgroundColor: "#0d0e12",
+    color: "#f3f4f6",
     overflow: "hidden",
   },
-  sidebar: {
-    width: 260,
-    minWidth: 260,
+  titleBar: {
+    height: 30,
+    flexShrink: 0,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingLeft: 12,
+    backgroundColor: "#07080b",
+    borderBottom: "1px solid rgba(255,255,255,0.06)",
+    WebkitAppRegion: "drag",
+    userSelect: "none",
+  },
+  titleBarBrand: {
+    fontSize: 11.5,
+    fontWeight: 700,
+    color: "#9ca3af",
+    letterSpacing: "0.03em",
+  },
+  titleBarControls: {
+    display: "flex",
+    height: "100%",
+    WebkitAppRegion: "no-drag",
+  },
+  winBtn: {
+    width: 38,
+    height: "100%",
+    border: "none",
+    background: "transparent",
+    color: "#cbd5e1",
+    fontSize: 12,
+    cursor: "pointer",
+  },
+  winCloseBtn: {
+    color: "#f87171",
+  },
+  workspace: {
+    flex: 1,
+    display: "flex",
+    minHeight: 0,
+    overflow: "hidden",
+  },
+  hubRail: {
+    width: 68,
+    flexShrink: 0,
     display: "flex",
     flexDirection: "column",
-    backgroundColor: "rgba(16, 18, 26, 0.72)",
-    borderRight: "1px solid rgba(255, 255, 255, 0.08)",
-  },
-  brandRow: {
-    display: "flex",
     alignItems: "center",
-    gap: 10,
-    padding: "18px 16px",
-    borderBottom: "1px solid rgba(255, 255, 255, 0.07)",
+    padding: "12px 0",
+    gap: 8,
+    backgroundColor: "#090a0e",
+    borderRight: "1px solid rgba(255,255,255,0.07)",
   },
-  brandDot: {
-    width: 10,
-    height: 10,
-    borderRadius: "50%",
-    backgroundColor: "#5865f2",
-    boxShadow: "0 0 12px rgba(88,101,242,0.8)",
-  },
-  brandTitle: {
-    fontWeight: 700,
-    fontSize: 16,
-    letterSpacing: "0.02em",
-  },
-  channelScroll: {
+  hubListScroll: {
     flex: 1,
+    width: "100%",
     overflowY: "auto",
-    padding: "12px 10px",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    gap: 8,
   },
-  section: {
-    marginBottom: 18,
-  },
-  sectionLabel: {
-    fontSize: 11,
-    fontWeight: 700,
-    letterSpacing: "0.06em",
-    color: "rgba(255,255,255,0.45)",
-    padding: "0 8px 6px",
-  },
-  channelBtn: {
+  hubItemWrap: {
+    position: "relative",
     width: "100%",
     display: "flex",
+    justifyContent: "center",
     alignItems: "center",
-    gap: 8,
-    padding: "8px 10px",
-    marginBottom: 2,
+  },
+  hubIndicator: {
+    position: "absolute",
+    left: 0,
+    width: 4,
+    borderRadius: "0 4px 4px 0",
+    backgroundColor: "#ffffff",
+  },
+  hubIconBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 18,
     border: "none",
-    borderRadius: 10,
-    background: "transparent",
-    color: "rgba(255,255,255,0.72)",
-    fontSize: 14,
+    color: "#fff",
+    fontWeight: 800,
+    fontSize: 16,
     cursor: "pointer",
-    textAlign: "left",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+    transition: "border-radius 0.15s ease",
   },
-  channelBtnActive: {
-    backgroundColor: "rgba(88, 101, 242, 0.22)",
-    color: "#ffffff",
+  hubIconActive: {
+    borderRadius: 13,
+    boxShadow: "0 0 0 2px rgba(99,102,241,0.8)",
   },
-  hash: {
-    opacity: 0.65,
-    fontSize: 15,
+  hubIconImg: {
+    width: "100%",
+    height: "100%",
+    objectFit: "cover",
   },
-  channelName: {
-    flex: 1,
+  actionIconBtn: {
+    backgroundColor: "rgba(34,197,94,0.16)",
+    color: "#4ade80",
+    fontSize: 20,
+  },
+  railDivider: {
+    width: 28,
+    height: 2,
+    borderRadius: 2,
+    backgroundColor: "rgba(255,255,255,0.08)",
+    flexShrink: 0,
+  },
+  channelsSidebar: {
+    width: 248,
+    flexShrink: 0,
+    display: "flex",
+    flexDirection: "column",
+    backgroundColor: "#0f1118",
+    borderRight: "1px solid rgba(255,255,255,0.07)",
+    minHeight: 0,
+  },
+  hubHeader: {
+    height: 44,
+    padding: "0 12px",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderBottom: "1px solid rgba(255,255,255,0.07)",
+    flexShrink: 0,
+  },
+  hubHeaderTitle: {
+    fontSize: 13.5,
+    fontWeight: 700,
+    whiteSpace: "nowrap",
     overflow: "hidden",
     textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
   },
-  liveDot: {
-    width: 7,
-    height: 7,
-    borderRadius: "50%",
-    backgroundColor: "#3ba55d",
-  },
-  voiceStatusBar: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    padding: "10px 12px",
-    borderTop: "1px solid rgba(255,255,255,0.08)",
-    backgroundColor: "rgba(59,165,92,0.12)",
-  },
-  voiceConnectedText: {
-    fontSize: 12,
-    fontWeight: 600,
-    color: "#57f287",
-  },
-  voiceSubText: {
-    fontSize: 11,
-    color: "rgba(255,255,255,0.65)",
-  },
-  disconnectBtn: {
-    padding: "5px 10px",
-    borderRadius: 8,
-    backgroundColor: "rgba(237, 66, 69, 0.28)",
+  headerMiniBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 6,
+    border: "1px solid rgba(255,255,255,0.12)",
+    background: "rgba(255,255,255,0.05)",
     color: "#fff",
-    fontSize: 12,
     cursor: "pointer",
+    fontSize: 14,
+    lineHeight: 1,
   },
-  userBar: {
+  channelsBody: {
+    flex: 1,
+    minHeight: 0,
+    padding: 8,
+    display: "flex",
+    flexDirection: "column",
+    overflow: "hidden",
+  },
+  userFooter: {
+    height: 52,
+    padding: "0 10px",
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
-    padding: "10px 12px",
-    borderTop: "1px solid rgba(255,255,255,0.08)",
-    backgroundColor: "rgba(10, 12, 18, 0.8)",
+    backgroundColor: "#0a0b10",
+    borderTop: "1px solid rgba(255,255,255,0.07)",
+    flexShrink: 0,
   },
-  userMeta: {
+  userInfo: {
     display: "flex",
     alignItems: "center",
     gap: 8,
     minWidth: 0,
   },
-  avatar: {
-    width: 32,
-    height: 32,
+  userAvatarImg: {
+    width: 30,
+    height: 30,
     borderRadius: "50%",
-    backgroundColor: "#5865f2",
+    objectFit: "cover",
+    flexShrink: 0,
+  },
+  userAvatarFallback: {
+    width: 30,
+    height: 30,
+    borderRadius: "50%",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
     fontWeight: 700,
-    fontSize: 13,
+    fontSize: 12,
     flexShrink: 0,
   },
   userName: {
-    fontSize: 13,
-    fontWeight: 600,
+    fontSize: 12.5,
+    fontWeight: 700,
     whiteSpace: "nowrap",
     overflow: "hidden",
     textOverflow: "ellipsis",
   },
   userStatus: {
-    fontSize: 11,
-    color: "rgba(255,255,255,0.5)",
+    fontSize: 10.5,
+    color: "#9ca3af",
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
   },
-  userActions: {
-    display: "flex",
-    gap: 6,
-    flexShrink: 0,
-  },
-  iconBtn: {
+  settingsBtn: {
     width: 30,
     height: 30,
     borderRadius: 8,
+    border: "1px solid rgba(255,255,255,0.08)",
+    background: "rgba(255,255,255,0.05)",
     color: "#fff",
     cursor: "pointer",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    fontSize: 13,
-  },
-  main: {
-    flex: 1,
-    display: "flex",
-    flexDirection: "column",
-    minWidth: 0,
-    height: "100%",
-  },
-  header: {
-    height: 58,
-    padding: "0 20px",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: "rgba(16, 18, 26, 0.6)",
-    borderBottom: "1px solid rgba(255,255,255,0.08)",
+    display: "grid",
+    placeItems: "center",
     flexShrink: 0,
   },
-  headerLeft: {
-    display: "flex",
-    alignItems: "center",
-    gap: 8,
-  },
-  headerIcon: {
-    opacity: 0.7,
-    fontSize: 18,
-  },
-  headerTitle: {
-    fontSize: 16,
-    fontWeight: 600,
-  },
-  shareBtn: {
-    padding: "7px 14px",
-    borderRadius: 10,
-    color: "#fff",
-    fontSize: 13,
-    fontWeight: 600,
-    cursor: "pointer",
-  },
-  chatArea: {
+  chatMain: {
     flex: 1,
+    minWidth: 0,
+    minHeight: 0,
+    display: "flex",
+    flexDirection: "column",
+    backgroundColor: "#121318",
+  },
+  membersSidebar: {
+    width: 224,
+    flexShrink: 0,
+    backgroundColor: "#0f1118",
+    borderLeft: "1px solid rgba(255,255,255,0.07)",
     display: "flex",
     flexDirection: "column",
     minHeight: 0,
-    padding: "16px 20px 20px",
   },
-  messageList: {
+  membersScroll: {
     flex: 1,
     overflowY: "auto",
-    paddingRight: 6,
-    display: "flex",
-    flexDirection: "column",
-    gap: 14,
-  },
-  emptyState: {
-    margin: "auto",
-    color: "rgba(255,255,255,0.45)",
-    fontSize: 14,
-  },
-  messageRow: {
-    display: "flex",
-    gap: 12,
-    alignItems: "flex-start",
-  },
-  msgAvatar: {
-    width: 34,
-    height: 34,
-    borderRadius: "50%",
-    backgroundColor: "rgba(88,101,242,0.35)",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    fontWeight: 700,
-    fontSize: 13,
-    flexShrink: 0,
-  },
-  msgMeta: {
-    display: "flex",
-    alignItems: "baseline",
-    gap: 8,
-    marginBottom: 2,
-  },
-  msgAuthor: {
-    fontWeight: 600,
-    fontSize: 14,
-  },
-  msgTime: {
-    fontSize: 11,
-    color: "rgba(255,255,255,0.4)",
-  },
-  msgText: {
-    fontSize: 14,
-    lineHeight: 1.45,
-    color: "rgba(255,255,255,0.88)",
-    wordBreak: "break-word",
-  },
-  inputBar: {
-    marginTop: 14,
-    display: "flex",
-    alignItems: "center",
-    gap: 10,
-    padding: "8px 10px 8px 14px",
-    borderRadius: 14,
-    backgroundColor: "rgba(20, 22, 31, 0.78)",
-  },
-  input: {
-    flex: 1,
-    border: "none",
-    outline: "none",
-    background: "transparent",
-    color: "#f4f4f6",
-    fontSize: 14,
-  },
-  sendBtn: {
-    padding: "8px 16px",
-    borderRadius: 10,
-    backgroundColor: "rgba(88, 101, 242, 0.45)",
-    color: "#fff",
-    fontWeight: 600,
-    fontSize: 13,
-    cursor: "pointer",
-  },
-  voiceStage: {
-    flex: 1,
-    padding: 20,
-    overflowY: "auto",
-  },
-  videoGrid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-    gap: 16,
-  },
-  screenCard: {
-    gridColumn: "1 / -1",
-    position: "relative",
-    borderRadius: 16,
-    overflow: "hidden",
-    backgroundColor: "rgba(10, 12, 18, 0.85)",
-    minHeight: 300,
-    maxHeight: "55vh",
-  },
-  videoEl: {
-    width: "100%",
-    height: "100%",
-    objectFit: "contain",
-    display: "block",
-  },
-  tileBadge: {
-    position: "absolute",
-    bottom: 12,
-    left: 12,
-    padding: "4px 10px",
-    borderRadius: 8,
-    backgroundColor: "rgba(0,0,0,0.6)",
-    fontSize: 12,
-    fontWeight: 600,
-  },
-  peerCard: {
-    borderRadius: 16,
-    padding: 24,
-    backgroundColor: "rgba(20, 22, 31, 0.65)",
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 10,
-    minHeight: 160,
-  },
-  peerAvatar: {
-    width: 56,
-    height: 56,
-    borderRadius: "50%",
-    backgroundColor: "#5865f2",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    fontSize: 22,
-    fontWeight: 700,
-  },
-  peerName: {
-    fontSize: 15,
-    fontWeight: 600,
-  },
-  peerState: {
-    fontSize: 12,
-    color: "rgba(255,255,255,0.55)",
+    padding: 12,
   },
 };
