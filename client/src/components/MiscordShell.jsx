@@ -47,6 +47,7 @@ export default function MiscordShell({
   windowControls = null,
 }) {
   const userId = currentUser?.id || null;
+  const userLevel = currentUser?.progression?.level || 1;
   const [uiStore, setUiStore] = useState(() => loadUiStore(userId));
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -54,7 +55,7 @@ export default function MiscordShell({
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth <= 860 : false
   );
-  const [mobileTab, setMobileTab] = useState("channels"); // "channels" | "chat" | "members"
+  const [mobileTab, setMobileTab] = useState("channels");
 
   const [srvName, setSrvName] = useState("");
   const [srvIcon, setSrvIcon] = useState("");
@@ -157,9 +158,6 @@ export default function MiscordShell({
       ? "mc-workspace mode-stage"
       : "mc-workspace";
 
-  // =========================================================
-  // DEDICATED IPHONE / MOBILE VIEW
-  // =========================================================
   if (isMobile) {
     return (
       <div className="mc-root mc-iphone-app">
@@ -218,7 +216,6 @@ export default function MiscordShell({
         <main className="mc-mobile-body">
           {mobileTab === "channels" && (
             <div className="mc-mobile-hub-split">
-              {/* Left Vertical Server Rail (Large Touch Targets for Thumb) */}
               <nav className="mc-mobile-server-rail" aria-label="Servers">
                 <button
                   type="button"
@@ -231,9 +228,7 @@ export default function MiscordShell({
                   </svg>
                   {hasUnreadDms && <span className="mc-unread-dot" />}
                 </button>
-
                 <div className="mc-mobile-rail-sep" />
-
                 {hubs.map((hub) => {
                   const isActive = hub.id === activeHubId;
                   const hasUnread = unreadRoomKeys.some((k) => String(k).startsWith(`${hub.id}:`));
@@ -254,7 +249,6 @@ export default function MiscordShell({
                     </button>
                   );
                 })}
-
                 {onCreateHub ? (
                   <button
                     type="button"
@@ -267,8 +261,6 @@ export default function MiscordShell({
                 ) : null}
               </nav>
 
-              {/* Right Channel List */}
-              {/* Right Channel List */}
               <div
                 className="mc-panel mc-mobile-channel-pane"
                 onClick={(e) => {
@@ -300,7 +292,7 @@ export default function MiscordShell({
             className={`mc-mobile-nav-btn ${mobileTab === "channels" ? "active" : ""}`}
             onClick={() => setMobileTab("channels")}
           >
-            <span>Servers & Channels</span>
+            <span>Channels</span>
             {unreadRoomKeys.length > 0 && <span className="mc-mobile-dot" />}
           </button>
           <button
@@ -308,7 +300,7 @@ export default function MiscordShell({
             className={`mc-mobile-nav-btn ${mobileTab === "chat" ? "active" : ""}`}
             onClick={() => setMobileTab("chat")}
           >
-            <span>Chat & Call</span>
+            <span>Chat</span>
           </button>
           <button
             type="button"
@@ -322,18 +314,17 @@ export default function MiscordShell({
     );
   }
 
-  // =========================================================
-  // DESKTOP VIEW (Windows / macOS)
-  // =========================================================
   return (
     <div className={`mc-root ${showRawJson ? "mc-show-json" : ""}`}>
       <header className="mc-topbar">
-        <div className="no-drag" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span className="mc-brand-title" style={{ fontWeight: 700, fontSize: 13, letterSpacing: "-0.01em" }}>
-            Miscord
-          </span>
+        <div className="no-drag mc-brand-wrap">
+          <div className="mc-brand-logo">M</div>
+          <div style={{ display: "flex", flexDirection: "column", lineHeight: 1.1 }}>
+            <span className="mc-brand-title">MISCORD</span>
+            <span className="mc-brand-sub">SQUADSPACE</span>
+          </div>
           {onOpenExplore ? (
-            <button type="button" className="ghost-btn" onClick={onOpenExplore}>
+            <button type="button" className="ghost-btn" onClick={onOpenExplore} style={{ marginLeft: 8 }}>
               Explore
             </button>
           ) : null}
@@ -350,13 +341,14 @@ export default function MiscordShell({
               <button
                 type="button"
                 className={`mc-dm-btn ${!activeHubId ? "active" : ""}`}
-                title="Direct Messages & Friends"
+                title="Home & Direct Messages"
                 onClick={() => onSelectHub?.(null)}
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                  <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                  <polyline points="9 22 9 12 15 12 15 22" />
                 </svg>
-                <span>DMs</span>
+                <span>Home</span>
                 {hasUnreadDms && <span className="mc-unread-dot" />}
               </button>
             </nav>
@@ -375,9 +367,8 @@ export default function MiscordShell({
                   >
                     {hub.icon_url ? (
                       <img src={hub.icon_url} alt={hub.name || "Server"} />
-                    ) : (
-                      getInitials(hub.name)
-                    )}
+                    ) : null}
+                    <span>{hub.name || getInitials(hub.name)}</span>
                     {hasUnread && !isActive && <span className="mc-unread-dot" />}
                   </button>
                 );
@@ -388,6 +379,7 @@ export default function MiscordShell({
                   className="mc-srv-btn"
                   title="New Server"
                   onClick={onCreateHub}
+                  style={{ padding: "0 10px", fontSize: 15 }}
                 >
                   +
                 </button>
@@ -419,7 +411,10 @@ export default function MiscordShell({
             )}
             <span className="mc-user-meta">
               <span className="mc-user-name">{currentUser?.username || "User"}</span>
-              <span className="mc-user-sub">Settings</span>
+              <span className="mc-user-sub">
+                <span className="mc-lvl-pill">Lv. {userLevel}</span>
+                <span>Settings</span>
+              </span>
             </span>
           </button>
 
@@ -437,35 +432,17 @@ export default function MiscordShell({
 
           {isElectronDesktop && windowControls ? (
             <div className="no-drag mc-win-controls">
-              <button
-                type="button"
-                className="mc-win-btn"
-                title="Minimize"
-                aria-label="Minimize"
-                onClick={() => windowControls.onMinimize?.()}
-              >
+              <button type="button" className="mc-win-btn" title="Minimize" aria-label="Minimize" onClick={() => windowControls.onMinimize?.()}>
                 <svg width="11" height="11" viewBox="0 0 12 12">
                   <line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
                 </svg>
               </button>
-              <button
-                type="button"
-                className="mc-win-btn"
-                title="Maximize"
-                aria-label="Maximize"
-                onClick={() => windowControls.onMaximize?.()}
-              >
+              <button type="button" className="mc-win-btn" title="Maximize" aria-label="Maximize" onClick={() => windowControls.onMaximize?.()}>
                 <svg width="11" height="11" viewBox="0 0 12 12">
                   <rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
                 </svg>
               </button>
-              <button
-                type="button"
-                className="mc-win-btn mc-win-close"
-                title="Close"
-                aria-label="Close"
-                onClick={() => windowControls.onClose?.()}
-              >
+              <button type="button" className="mc-win-btn mc-win-close" title="Close" aria-label="Close" onClick={() => windowControls.onClose?.()}>
                 <svg width="11" height="11" viewBox="0 0 12 12">
                   <line x1="2.5" y1="2.5" x2="9.5" y2="9.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
                   <line x1="9.5" y1="2.5" x2="2.5" y2="9.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
@@ -491,24 +468,9 @@ export default function MiscordShell({
           <div style={{ fontSize: 12, fontWeight: 700 }}>Server Identity & Icon</div>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             {srvIcon ? (
-              <img
-                src={srvIcon}
-                alt={srvName}
-                style={{ width: 42, height: 42, borderRadius: 10, objectFit: "cover", flexShrink: 0 }}
-              />
+              <img src={srvIcon} alt={srvName} style={{ width: 42, height: 42, borderRadius: 10, objectFit: "cover", flexShrink: 0 }} />
             ) : (
-              <div
-                style={{
-                  width: 42,
-                  height: 42,
-                  borderRadius: 10,
-                  background: "#5865f2",
-                  display: "grid",
-                  placeItems: "center",
-                  fontWeight: 700,
-                  flexShrink: 0,
-                }}
-              >
+              <div style={{ width: 42, height: 42, borderRadius: 10, background: "linear-gradient(135deg, #5865f2, #7c3aed)", display: "grid", placeItems: "center", fontWeight: 700, flexShrink: 0 }}>
                 {getInitials(srvName || "S")}
               </div>
             )}
@@ -525,46 +487,19 @@ export default function MiscordShell({
               />
             </label>
           </div>
-          <input
-            className="miscord-input"
-            value={srvName}
-            onChange={(e) => setSrvName(e.target.value)}
-            placeholder="Server Name"
-          />
-          <input
-            className="miscord-input"
-            value={srvIcon}
-            onChange={(e) => setSrvIcon(e.target.value)}
-            placeholder="Server Icon URL (https://...)"
-          />
-          <input
-            className="miscord-input"
-            value={srvBanner}
-            onChange={(e) => setSrvBanner(e.target.value)}
-            placeholder="Server Banner URL (optional)"
-          />
-          <select
-            className="miscord-input"
-            value={srvPrivacy}
-            onChange={(e) => setSrvPrivacy(e.target.value)}
-          >
+          <input className="miscord-input" value={srvName} onChange={(e) => setSrvName(e.target.value)} placeholder="Server Name" />
+          <input className="miscord-input" value={srvIcon} onChange={(e) => setSrvIcon(e.target.value)} placeholder="Server Icon URL (https://...)" />
+          <input className="miscord-input" value={srvBanner} onChange={(e) => setSrvBanner(e.target.value)} placeholder="Server Banner URL (optional)" />
+          <select className="miscord-input" value={srvPrivacy} onChange={(e) => setSrvPrivacy(e.target.value)}>
             <option value="private">Private</option>
             <option value="request">Request to Join</option>
             <option value="public">Public</option>
           </select>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
-            <button
-              type="button"
-              className="miscord-btn"
-              onClick={() => setShowRawJson((v) => !v)}
-            >
+            <button type="button" className="miscord-btn" onClick={() => setShowRawJson((v) => !v)}>
               {showRawJson ? "Hide JSON" : "Advanced JSON"}
             </button>
-            <button
-              type="button"
-              className="miscord-btn primary"
-              onClick={handleSaveServerIdentity}
-            >
+            <button type="button" className="miscord-btn primary" onClick={handleSaveServerIdentity}>
               Apply Server
             </button>
           </div>
