@@ -5,9 +5,11 @@ const cors = require("cors");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { createClient } = require("@supabase/supabase-js");
+const fs = require("fs");
+const path = require("path");
 
 const app = express();
-app.use(cors());
+app.use(cors({ origin: "*", methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"] }));
 app.use(express.json({ limit: "15mb" }));
 
 const supabase = createClient(
@@ -30,21 +32,21 @@ const serverLockedRooms = {};
 const serverAnnouncementRooms = {};
 const serverAfkConfig = {};
 const serverCustomInvites = {};
-const serverEvents = {}; // hubId -> [{ id, title, game, startsAt, creator, rsvps: { yes: [], maybe: [], no: [] } }]
-const serverWatchlists = {}; // hubId -> [{ id, title, status, addedBy, ratings: {} }]
-const serverAutoResponders = {}; // hubId -> { "!ip": "192.168.1.1" }
-const serverAuditLogs = {}; // hubId -> [{ id, action, actor, timestamp }]
-const hubNicknames = {}; // `${hubId}:${userId}` -> nickname
-const roomPins = {}; // roomKey -> [messageId]
-const roomPolls = {}; // pollId -> { id, roomKey, question, options: [{ text, votes: [] }], createdBy }
-const roomLfgs = {}; // lfgId -> { id, roomKey, game, maxSlots, slots: [{ id, username, avatar_color }], createdBy }
+const serverEvents = {};
+const serverWatchlists = {};
+const serverAutoResponders = {};
+const serverAuditLogs = {};
+const hubNicknames = {};
+const roomPins = {};
+const roomPolls = {};
+const roomLfgs = {};
 const messageThreads = {};
 const dmReadReceipts = {};
 const voiceWatchTogether = {};
 const voiceWhiteboards = {};
 const liveUserActivities = {};
 const userProgression = {};
-const timedOutUsers = {}; // `${hubId}:${userId}` -> expiresAt
+const timedOutUsers = {};
 
 const RARE_BANNERS = [
   {
@@ -103,8 +105,6 @@ function logAudit(hubId, actor, action) {
   if (serverAuditLogs[hubId].length > 80) serverAuditLogs[hubId].pop();
 }
 
-const fs = require("fs");
-const path = require("path");
 const PROGRESSION_FILE = path.join(__dirname, "progression_store.json");
 
 function loadProgressionFromDisk() {
@@ -125,7 +125,26 @@ function saveProgressionToDisk() {
 // Φόρτωση στην εκκίνηση του server
 Object.assign(userProgression, loadProgressionFromDisk());
 
-// Στο evaluateQuestsAndLevel, πρόσθεσε saveProgressionToDisk() στο τέλος:
+// Η συνάρτηση που έλειπε και προκαλούσε το crash
+function getOrCreateProgression(userId, createdAt) {
+  if (!userProgression[userId]) {
+    userProgression[userId] = {
+      xp: 0,
+      level: 1,
+      messagesSent: 0,
+      voiceMinutes: 0,
+      streamMinutes: 0,
+      watchTogetherCount: 0,
+      lastXpAt: 0,
+      unlockedBanners: ["default"],
+      equippedBanner: "default",
+      equippedFrame: "",
+      createdAt: createdAt || null,
+    };
+  }
+  return userProgression[userId];
+}
+
 function evaluateQuestsAndLevel(userId, createdAt) {
   const p = getOrCreateProgression(userId, createdAt);
   p.level = Math.max(1, Math.floor(Math.sqrt(p.xp / 60)) + 1);
@@ -229,7 +248,7 @@ app.post("/api/login", async (req, res) => {
 
 const server = http.createServer(app);
 const io = new Server(server, {
-  cors: { origin: "*", methods: ["GET", "POST"] },
+  cors: { origin: "*", methods: ["GET", "POST"], credentials: false },
   maxHttpBufferSize: 15 * 1024 * 1024,
 });
 
@@ -435,6 +454,7 @@ io.on("connection", async (socket) => {
     if (frameId !== undefined) {
       p.equippedFrame = frameId;
     }
+    saveProgressionToDisk();
     await broadcastMembers();
   });
 
@@ -540,7 +560,6 @@ io.on("connection", async (socket) => {
     await syncAllConnectedWorkspaces();
   });
 
-  // Hub Scheduled Events & RSVP
   socket.on("create_hub_event", async ({ hubId, title, game, startsAt, creator }) => {
     if (!hubId || !title) return;
     if (!serverEvents[hubId]) serverEvents[hubId] = [];
@@ -566,7 +585,6 @@ io.on("connection", async (socket) => {
     await syncAllConnectedWorkspaces();
   });
 
-  // Hub Shared Game Watchlist / Backlog
   socket.on("update_hub_watchlist", async ({ hubId, items }) => {
     if (!hubId) return;
     serverWatchlists[hubId] = Array.isArray(items) ? items : [];
@@ -837,7 +855,6 @@ io.on("connection", async (socket) => {
     io.to(roomKey).emit("dm_read_receipts", { roomKey, receipts: dmReadReceipts[roomKey] });
   });
 
-  // Polls & LFG Squad Cards
   socket.on("create_poll", async ({ roomKey, sender, avatar_color, question, options }) => {
     if (!roomKey || !question || !Array.isArray(options) || options.length < 2) return;
     const pollId = `poll-${Date.now()}`;
@@ -935,7 +952,6 @@ io.on("connection", async (socket) => {
     const { roomKey, sender, senderId, avatar_color, avatar_url, content, reply_to, attachment, expiresInSeconds } = data;
     if (!roomKey || (!content && !attachment)) return;
 
-    // Check timeout
     const [hubId] = roomKey.split(":");
     const timeoutUntil = timedOutUsers[`${hubId}:${senderId}`];
     if (timeoutUntil && Date.now() < timeoutUntil) {
@@ -950,7 +966,6 @@ io.on("connection", async (socket) => {
     let rawText = (content || "").trim();
     let effectiveSender = sender;
 
-    // Built-in Slash Commands & Auto-Responder
     if (rawText.startsWith("/dice")) {
       const roll = Math.floor(Math.random() * 6) + 1;
       rawText = `🎲 **${sender}** rolled a **${roll}** (1-6)`;
@@ -1019,7 +1034,6 @@ io.on("connection", async (socket) => {
       };
       io.emit("receive_message", payload);
 
-      // Keyword Auto-Responder Bot
       const triggers = serverAutoResponders[hubId] || {};
       const lowerMsg = rawText.toLowerCase();
       for (const [trigger, replyText] of Object.entries(triggers)) {
