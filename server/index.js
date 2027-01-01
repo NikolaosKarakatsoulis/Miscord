@@ -103,31 +103,29 @@ function logAudit(hubId, actor, action) {
   if (serverAuditLogs[hubId].length > 80) serverAuditLogs[hubId].pop();
 }
 
-function getOrCreateProgression(userId, createdAt) {
-  if (!userProgression[userId]) {
-    userProgression[userId] = {
-      xp: 0,
-      level: 1,
-      messagesSent: 0,
-      voiceMinutes: 0,
-      streamMinutes: 0,
-      watchTogetherCount: 0,
-      unlockedBanners: ["default"],
-      equippedBanner: "default",
-      equippedFrame: "none",
-      lastXpAt: 0,
-    };
-  }
-  const p = userProgression[userId];
-  if (createdAt) {
-    const ageDays = (Date.now() - new Date(createdAt).getTime()) / (1000 * 60 * 60 * 24);
-    if (ageDays >= 30 && !p.unlockedBanners.includes("og_mythic")) {
-      p.unlockedBanners.push("og_mythic");
+const fs = require("fs");
+const path = require("path");
+const PROGRESSION_FILE = path.join(__dirname, "progression_store.json");
+
+function loadProgressionFromDisk() {
+  try {
+    if (fs.existsSync(PROGRESSION_FILE)) {
+      return JSON.parse(fs.readFileSync(PROGRESSION_FILE, "utf8"));
     }
-  }
-  return p;
+  } catch {}
+  return {};
 }
 
+function saveProgressionToDisk() {
+  try {
+    fs.writeFileSync(PROGRESSION_FILE, JSON.stringify(userProgression, null, 2));
+  } catch {}
+}
+
+// Φόρτωση στην εκκίνηση του server
+Object.assign(userProgression, loadProgressionFromDisk());
+
+// Στο evaluateQuestsAndLevel, πρόσθεσε saveProgressionToDisk() στο τέλος:
 function evaluateQuestsAndLevel(userId, createdAt) {
   const p = getOrCreateProgression(userId, createdAt);
   p.level = Math.max(1, Math.floor(Math.sqrt(p.xp / 60)) + 1);
@@ -143,6 +141,7 @@ function evaluateQuestsAndLevel(userId, createdAt) {
   if (p.level >= 5 || p.streamMinutes >= 15) unlock("cyber_streamer");
   if (p.level >= 15) unlock("og_mythic");
 
+  saveProgressionToDisk();
   return p;
 }
 
