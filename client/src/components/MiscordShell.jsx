@@ -321,7 +321,7 @@ export default function MiscordShell({
           <div className="mc-brand-logo">M</div>
           <div style={{ display: "flex", flexDirection: "column", lineHeight: 1.1 }}>
             <span className="mc-brand-title">MISCORD</span>
-            <span className="mc-brand-sub">SQUADSPACE</span>
+            <span className="mc-brand-sub">LITTLE NIGGAZ...</span>
           </div>
           {onOpenExplore ? (
             <button type="button" className="ghost-btn" onClick={onOpenExplore} style={{ marginLeft: 8 }}>
