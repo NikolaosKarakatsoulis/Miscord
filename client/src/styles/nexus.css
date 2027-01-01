@@ -1,0 +1,109 @@
+/* nexus.css : φορτώνεται ΜΕΤΑ το miscord-custom.css (μόνο desktop) */
+@media (min-width: 861px) {
+  .mc-root {
+    --line: rgba(148, 163, 220, 0.13);
+    --surface: #171c2c;
+    --card: #1e2437;
+    --grad: linear-gradient(90deg, #2fc4d6, #6b6cf0 55%, #a25ae8);
+    --hex: polygon(50% 0, 95% 25%, 95% 75%, 50% 100%, 5% 75%, 5% 25%);
+    background: #131826;
+    grid-template-rows: 66px 1fr;
+  }
+
+  /* Πάνω μπάρα */
+  .mc-topbar {
+    grid-template-columns: 270px minmax(0, 1fr) auto;
+    background: var(--surface) !important;
+    border-bottom: 1px solid var(--line) !important;
+  }
+  .mc-top-dock-wrap { grid-column: 2; }
+  .mc-topbar > div:last-child { grid-column: 3; }
+  .mc-dock-cluster { background: none; border: none; }
+  .mc-server-dock { border: none; }
+  .mc-dm-btn, .mc-srv-btn { height: 38px; padding: 0 16px; font-size: 13.5px; background: none; }
+  .mc-dm-btn.active, .mc-srv-btn.active {
+    background: var(--card);
+    border-color: var(--line);
+    box-shadow: none;
+  }
+
+  /* Μπλοκ λογότυπου πάνω από τα κανάλια */
+  .mc-brand-wrap {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    width: 270px;
+    height: 84px;
+    padding: 0 14px;
+    flex-wrap: wrap;
+    align-content: center;
+    gap: 6px 10px;
+    border-bottom: 1px solid var(--line);
+    border-right: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .mc-brand-logo { width: 38px; height: 38px; border-radius: 0; clip-path: var(--hex); }
+  .mc-brand-title { font-size: 18px; }
+  .mc-brand-sub { font-size: 10px; color: #94a3b8; }
+  .mc-brand-wrap .ghost-btn { margin: 0 !important; padding: 3px 10px; font-size: 11px; }
+
+  /* Τρεις ενωμένες στήλες */
+  .mc-workspace { grid-template-columns: 270px minmax(0, 1fr) 290px; gap: 0; padding: 0; }
+  .mc-workspace.mode-focus { grid-template-columns: 270px minmax(0, 1fr); }
+  .mc-workspace.mode-stage { grid-template-columns: 270px minmax(0, 1.35fr) minmax(290px, 0.85fr); }
+  .mc-panel {
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    max-height: none;
+    min-height: 0;
+    background: var(--surface) !important;
+  }
+  .mc-col-channels { border-right: 1px solid var(--line); padding-top: 96px; }
+  .mc-col-members { border-left: 1px solid var(--line); padding: 14px; }
+  .mc-col-chat { background: #131826 !important; }
+
+  /* Μηνύματα: εξάγωνο avatar έξω από τη φούσκα */
+  .mc-msg-row, .mc-msg-row:hover {
+    background: none;
+    border: none;
+    padding: 2px 0;
+    gap: 14px;
+    width: auto;
+    max-width: 92%;
+    flex-shrink: 0;
+  }
+  .mc-msg-row > div:first-child { width: 46px !important; }
+  .mc-msg-row > div:first-child img,
+  .mc-msg-row > div:first-child > div {
+    width: 46px !important;
+    height: 46px !important;
+    border-radius: 0 !important;
+    clip-path: var(--hex);
+  }
+  .mc-msg-row > div:last-child {
+    flex: 0 1 auto !important;
+    position: relative;
+    padding: 10px 16px;
+    min-width: 180px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  .mc-msg-row:hover > div:last-child { border-color: rgba(129, 140, 248, 0.4); }
+  .mc-msg-actions {
+    position: absolute;
+    top: -13px;
+    right: 8px;
+    opacity: 0;
+    padding: 2px;
+    background: var(--surface);
+    border-radius: 10px;
+  }
+  .mc-msg-row:hover .mc-msg-actions,
+  .mc-msg-actions:focus-within { opacity: 1; }
+
+  /* Κουμπιά κεφαλίδας και κάρτα κλήσης */
+  .mc-col-chat .miscord-btn { border-radius: 10px; }
+  .miscord-btn.primary { background: var(--grad) !important; }
+}

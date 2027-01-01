@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import "../styles/miscord-custom.css";
+import "../styles/nexus.css";
 import {
   applyUiCssVars,
   loadUiStore,
@@ -321,7 +322,7 @@ export default function MiscordShell({
           <div className="mc-brand-logo">M</div>
           <div style={{ display: "flex", flexDirection: "column", lineHeight: 1.1 }}>
             <span className="mc-brand-title">MISCORD</span>
-            <span className="mc-brand-sub">LITTLE NIGGAZ...</span>
+            <span className="mc-brand-sub">SQUADSPACE</span>
           </div>
           {onOpenExplore ? (
             <button type="button" className="ghost-btn" onClick={onOpenExplore} style={{ marginLeft: 8 }}>

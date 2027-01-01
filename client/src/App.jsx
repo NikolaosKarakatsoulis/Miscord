@@ -1093,6 +1093,7 @@ function AppContent() {
   const [capturingPttKey, setCapturingPttKey] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
 
+  const [memberTab, setMemberTab] = useState("members");
   const [inspectedMember, setInspectedMember] = useState(null);
 
   const [activeVoiceKey, setActiveVoiceKey] = useState(null);
@@ -2476,6 +2477,29 @@ function AppContent() {
         })}
       </div>
 
+      {activeHub && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, fontWeight: 800, color: "#64748b" }}>
+            <span>EVENTS</span>
+          </div>
+          <div style={{ padding: 10, borderRadius: 12, border: "1px solid rgba(255,255,255,0.08)", fontSize: 12 }}>
+            <div style={{ fontWeight: 700 }}>📅 {activeHub.events?.at(-1)?.title || "No upcoming event"}</div>
+            <div style={{ color: "#94a3b8" }}>{activeHub.events?.at(-1)?.startsAt || "Type below and press Enter"}</div>
+            <input
+              className="miscord-input"
+              style={{ marginTop: 6, padding: "5px 8px", fontSize: 11 }}
+              placeholder="New event..."
+              onKeyDown={(e) => {
+                const title = e.currentTarget.value.trim();
+                if (e.key !== "Enter" || !title) return;
+                socket.emit("create_hub_event", { hubId: activeHub.id, title, creator: currentUser.username });
+                e.currentTarget.value = "";
+              }}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Bottom User Status Card (NEXUS Exact Style) */}
       <div
         style={{
@@ -2613,17 +2637,13 @@ function AppContent() {
           )}
         </div>
         <div style={{ display: "flex", gap: 6, flexShrink: 0, alignItems: "center", flexWrap: "wrap" }}>
-          {searchOpen && (
-            <input
-              className="miscord-input"
-              style={{ width: 150, padding: "5px 10px", fontSize: 11.5 }}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search..."
-              autoFocus
-            />
-          )}
-          <button type="button" className={`miscord-btn ${searchOpen ? "primary" : ""}`} title="Search" style={{ padding: "5px 9px" }} onClick={() => { setSearchOpen((v) => !v); setSearchQuery(""); }}>🔍</button>
+          <input
+            className="miscord-input"
+            style={{ width: 220, padding: "7px 12px", fontSize: 12 }}
+            value={searchQuery}
+            onChange={(e) => { setSearchQuery(e.target.value); setSearchOpen(true); }}
+            placeholder="Search"
+          />
           <button type="button" className="miscord-btn" title="AI Summary & Vault" style={{ padding: "5px 9px" }} onClick={() => setKnowledgeModal({ open: true, tab: "summary" })}>✨ AI</button>
           {activeHub && (
             <>
@@ -3030,17 +3050,47 @@ function AppContent() {
     </div>
   );
 
+  const groupOf = (m) =>
+    activeHub && m.id === activeHub.owner_id ? "ADMIN" : getMemberRole(m)?.name.toUpperCase() || t.online;
+  const rankOf = (m) => (groupOf(m) === "ADMIN" ? 0 : getMemberRole(m) ? 1 : 2);
+  const groupedOnline = [...onlineMembers].sort(
+    (a, b) => rankOf(a) - rankOf(b) || groupOf(a).localeCompare(groupOf(b))
+  );
+  const xpOf = (m) => m.progression?.xp || 0;
+
   const membersNode = (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      <div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: "0.08em", color: "#64748b", padding: "2px 4px" }}>
-        {t.online} ({onlineMembers.length})
+      <div style={{ display: "flex", gap: 16, borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
+        {[["members", `MEMBERS (${visibleMembers.length})`], ["leaderboard", "LEADERBOARD"]].map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setMemberTab(id)}
+            style={{ background: "none", border: "none", borderBottom: `2px solid ${memberTab === id ? "#6b6cf0" : "transparent"}`, color: memberTab === id ? "#fff" : "#64748b", fontSize: 11.5, fontWeight: 700, padding: "6px 0", cursor: "pointer" }}
+          >
+            {label}
+          </button>
+        ))}
       </div>
-      {onlineMembers.map((m) => {
+      {memberTab === "leaderboard" ? (
+        [...visibleMembers].sort((a, b) => xpOf(b) - xpOf(a)).map((m, i) => (
+          <div key={m.id} onClick={() => setInspectedMember(m)} style={{ display: "flex", alignItems: "center", gap: 10, padding: 8, borderRadius: 12, background: "rgba(25,32,54,0.72)", cursor: "pointer", fontSize: 12.5 }}>
+            <strong>#{i + 1}</strong>
+            <AvatarBadge user={m} size={28} />
+            <span style={{ flex: 1 }}>{m.username}</span>
+            <span style={{ color: "#fbbf24" }}>{xpOf(m)} XP</span>
+          </div>
+        ))
+      ) : (
+      <>
+      {groupedOnline.map((m, i) => {
+        const newGroup = i === 0 || groupOf(m) !== groupOf(groupedOnline[i - 1]);
         const role = getMemberRole(m);
         const lvl = m.progression?.level || 1;
         return (
+          <React.Fragment key={m.id}>
+          {newGroup && <div style={{ fontSize: 10.5, fontWeight: 800, color: "#64748b", padding: "6px 4px 0" }}>{groupOf(m)}</div>}
           <div
-            key={m.id}
             onClick={() => setInspectedMember(m)}
             style={{
               display: "flex",
@@ -3066,6 +3116,7 @@ function AppContent() {
             </div>
             {activeHub && m.id === activeHub.owner_id && <span style={{ fontSize: 11, color: "#fbbf24" }}>👑</span>}
           </div>
+          </React.Fragment>
         );
       })}
 
@@ -3100,6 +3151,8 @@ function AppContent() {
           </div>
         );
       })}
+      </>
+      )}
     </div>
   );
 
