@@ -993,7 +993,6 @@ function AppContent() {
   const [updateInfo, setUpdateInfo] = useState({ status: "idle", message: "", percent: 0 });
   const [isConnected, setIsConnected] = useState(socket.connected);
   const [voiceContextMenu, setVoiceContextMenu] = useState(null);
-  const [showBottomEmojiPicker, setShowBottomEmojiPicker] = useState(false);
 
   useEffect(() => {
     const onConnect = () => setIsConnected(true);
@@ -2670,6 +2669,16 @@ function AppContent() {
                         <span style={{ width: 8, height: 8, borderRadius: "50%", backgroundColor: "#22c55e", boxShadow: "0 0 8px #22c55e" }} />
                       )}
                     </button>
+                    {isJoined && (
+                      <button
+                        type="button"
+                        className="miscord-btn danger"
+                        style={{ padding: "4px 8px", fontSize: 10.5, fontWeight: 700 }}
+                        onClick={leaveVoiceRoom}
+                      >
+                        Leave
+                      </button>
+                    )}
                     {isOwnerOfActiveHub && (
                       <button
                         type="button"
@@ -2785,37 +2794,6 @@ function AppContent() {
           </>
         )}
 
-        {activeVoiceKey && (
-          <div
-            style={{
-              marginTop: 8,
-              padding: "8px 10px",
-              borderRadius: 10,
-              background: "rgba(34, 197, 94, 0.12)",
-              border: "1px solid rgba(34, 197, 94, 0.35)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-            }}
-          >
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 10, fontWeight: 800, color: "#4ade80" }}>VOICE CONNECTED</div>
-              <div style={{ fontSize: 11.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {activeVoiceKey.split(":").pop()}
-              </div>
-            </div>
-            <button
-              type="button"
-              className="miscord-btn danger"
-              style={{ padding: "5px 10px", fontSize: 11, fontWeight: 700, flexShrink: 0 }}
-              onClick={leaveVoiceRoom}
-            >
-              Leave
-            </button>
-          </div>
-        )}
-
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 4px 0" }}>
           <span style={{ fontSize: 10, fontWeight: 700, color: theme.muted }}>{t.directMessages}</span>
           <button
@@ -2857,15 +2835,14 @@ function AppContent() {
       <div
         style={{
           marginTop: "auto",
-          padding: "8px",
+          padding: "8px 10px",
           borderRadius: 10,
-          background: "rgba(255,255,255,0.04)",
-          border: "1px solid rgba(255,255,255,0.08)",
+          background: activeVoiceKey ? "rgba(34, 197, 94, 0.12)" : "rgba(255,255,255,0.04)",
+          border: activeVoiceKey ? "1px solid rgba(34, 197, 94, 0.35)" : "1px solid rgba(255,255,255,0.08)",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
           gap: 6,
-          position: "relative",
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, fontWeight: 700, color: pingColor }}>
@@ -2873,47 +2850,13 @@ function AppContent() {
           <span>{!isConnected ? "Offline" : pingMs !== null ? `${pingMs} ms` : "..."}</span>
         </div>
 
-        <button
-          type="button"
-          className="miscord-btn"
-          title="Emoticons"
-          style={{ padding: "3px 7px", display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11 }}
-          onClick={() => setShowBottomEmojiPicker((v) => !v)}
-        >
-          {MINIMAL_EMOJIS[0].render(14)}
-        </button>
-
-        {showBottomEmojiPicker && (
-          <div
-            style={{
-              position: "absolute",
-              bottom: 42,
-              left: 0,
-              width: 220,
-              padding: 8,
-              borderRadius: 12,
-              background: "#14161f",
-              border: "1px solid rgba(255,255,255,0.14)",
-              boxShadow: "0 12px 30px rgba(0,0,0,0.65)",
-              zIndex: 90,
-            }}
-          >
-            <div style={{ fontSize: 10, fontWeight: 700, color: theme.muted, marginBottom: 6 }}>EMOTICONS</div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 4 }}>
-              {MINIMAL_EMOJIS.map((em) => (
-                <button
-                  key={em.code}
-                  type="button"
-                  className="mc-emoji-btn"
-                  title={em.label}
-                  onClick={() => {
-                    setMessage((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}${em.code} `);
-                    setShowBottomEmojiPicker(false);
-                  }}
-                >
-                  {em.render(16)}
-                </button>
-              ))}
+        {activeVoiceKey && (
+          <div style={{ textAlign: "right", minWidth: 0 }}>
+            <div style={{ fontSize: 9.5, fontWeight: 800, color: "#4ade80", lineHeight: 1.1 }}>
+              VOICE CONNECTED
+            </div>
+            <div style={{ fontSize: 10.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {activeVoiceKey.split(":").pop()}
             </div>
           </div>
         )}
