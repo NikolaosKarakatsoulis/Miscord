@@ -2476,35 +2476,44 @@ function AppContent() {
         })}
       </div>
 
-      {/* Bottom User Status Card (NEXUS Style) */}
+      {/* Bottom User Status Card (NEXUS Exact Style) */}
       <div
         style={{
           marginTop: "auto",
-          padding: 10,
+          padding: 12,
           borderRadius: 14,
-          background: "rgba(15, 19, 31, 0.85)",
-          border: "1px solid rgba(255,255,255,0.08)",
+          background: "linear-gradient(180deg, rgba(25,32,54,0.88), rgba(15,19,31,0.95))",
+          border: "1px solid rgba(129, 140, 248, 0.22)",
           display: "flex",
           flexDirection: "column",
-          gap: 8,
+          gap: 10,
+          boxShadow: "0 10px 28px rgba(0,0,0,0.45)",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <AvatarBadge user={myMeMember} size={34} status={currentUser.presence_status || "online"} speaking={isSpeaking} />
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div className="nx-hex-avatar" style={{ width: 42, height: 42 }}>
+            {myMeMember?.avatar_url ? (
+              <img src={myMeMember.avatar_url} alt={currentUser.username} className="nx-hex-avatar-inner" />
+            ) : (
+              <div className="nx-hex-avatar-inner" style={{ background: myMeMember?.avatar_color || "#5865f2", fontSize: 16 }}>
+                {(currentUser.username || "U")[0].toUpperCase()}
+              </div>
+            )}
+          </div>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            <div style={{ fontSize: 13.5, fontWeight: 800, color: "#f8fafc", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {currentUser.username}
             </div>
-            <div style={{ fontSize: 10, color: "#94a3b8", display: "flex", alignItems: "center", gap: 5 }}>
-              <span style={{ color: "#fbbf24", fontWeight: 800 }}>Lv. {myProgression.level || 1}</span>
+            <div style={{ fontSize: 11, color: "#94a3b8", display: "flex", alignItems: "center", gap: 5 }}>
+              <span style={{ color: "#e2e8f0", fontWeight: 600 }}>Lv. {myProgression.level || 1}</span>
               <span>•</span>
-              <span style={{ color: pingColor }}>{!isConnected ? "Offline" : pingMs !== null ? `${pingMs}ms` : "Online"}</span>
+              <span style={{ color: "#22c55e" }}>{isConnected ? "Online" : "Offline"}</span>
             </div>
           </div>
           <button
             type="button"
             className="miscord-btn"
-            style={{ padding: "5px 7px", fontSize: 12 }}
+            style={{ padding: "5px 7px", fontSize: 13, background: "transparent", border: "none", color: "#94a3b8" }}
             onClick={() => {
               setEditUsername(currentUser.username || "");
               setEditBio(currentUser.bio || "");
@@ -2525,24 +2534,39 @@ function AppContent() {
             ⚙
           </button>
         </div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+
+        <div className="nx-xp-track">
+          <div className="nx-xp-fill" style={{ width: `${Math.min(100, ((myProgression.xp || 0) % 1000) / 10)}%` }} />
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
           <button
             type="button"
             className={`miscord-btn ${isMuted ? "danger" : ""}`}
-            style={{ padding: "5px 0", fontSize: 11.5 }}
+            style={{
+              padding: "7px 0",
+              fontSize: 13,
+              borderRadius: 10,
+              background: isMuted ? undefined : "rgba(255,255,255,0.06)",
+            }}
             onClick={toggleMute}
             title="Mute / Unmute"
           >
-            {isMuted ? "🔇 Muted" : "🎙️ Mic"}
+            {isMuted ? "🔇" : "🎙️"}
           </button>
           <button
             type="button"
             className={`miscord-btn ${isDeafened ? "danger" : ""}`}
-            style={{ padding: "5px 0", fontSize: 11.5 }}
+            style={{
+              padding: "7px 0",
+              fontSize: 13,
+              borderRadius: 10,
+              background: isDeafened ? undefined : "rgba(255,255,255,0.06)",
+            }}
             onClick={toggleDeafen}
             title="Deafen / Undeafen"
           >
-            {isDeafened ? "🔇 Deaf" : "🎧 Audio"}
+            {isDeafened ? "🔇" : "🎧"}
           </button>
         </div>
       </div>
@@ -3118,55 +3142,105 @@ function AppContent() {
         windowControls={windowControls}
       />
 
-      {/* Profile Card Modal (NEXUS Style) */}
-      {inspectedMember && (
-        <div className="miscord-modal-backdrop" onClick={() => setInspectedMember(null)}>
+      {/* Profile Card Pop-up (NEXUS Exact Style) */}
+      {inspectedMember && (() => {
+        const xp = inspectedMember.progression?.xp || 0;
+        const lvl = inspectedMember.progression?.level || 1;
+        const nextXp = lvl * 1000;
+        const pct = Math.min(100, Math.max(8, Math.round(((xp % 1000) / 1000) * 100)));
+        return (
           <div
-            className="miscord-modal"
-            style={{ width: 320, padding: 0, overflow: "hidden" }}
-            onClick={(e) => e.stopPropagation()}
+            style={{ position: "fixed", inset: 0, zIndex: 220 }}
+            onClick={() => setInspectedMember(null)}
           >
-            <div style={{ height: 76, background: "linear-gradient(135deg, #312e81, #5865f2, #7c3aed)" }} />
-            <div style={{ padding: "0 18px 18px", marginTop: -34, display: "flex", flexDirection: "column", gap: 10 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end" }}>
-                <AvatarBadge user={inspectedMember} size={68} status={inspectedMember.effectiveStatus || "offline"} />
-                <span className="mc-lvl-pill" style={{ padding: "3px 10px", fontSize: 11.5 }}>
-                  Lv. {inspectedMember.progression?.level || 1}
-                </span>
-              </div>
-              <div>
-                <div style={{ fontSize: 18, fontWeight: 800, color: "#f8fafc" }}>{inspectedMember.username}</div>
-                <div style={{ fontSize: 11.5, color: "#94a3b8" }}>
-                  {inspectedMember.progression?.xp || 0} XP • {t.profileCreated} {formatCreatedDate(inspectedMember, activeLang)}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                position: "fixed",
+                right: 268,
+                bottom: 92,
+                width: 300,
+                borderRadius: 18,
+                overflow: "hidden",
+                background: "linear-gradient(180deg, #1b2238 0%, #121728 100%)",
+                border: "1px solid rgba(129, 140, 248, 0.28)",
+                boxShadow: "0 24px 60px rgba(0,0,0,0.72)",
+              }}
+            >
+              <div style={{ height: 74, background: "linear-gradient(135deg, #2b2a4c, #1f2842)" }} />
+              <div style={{ padding: "0 18px 18px", marginTop: -42, display: "flex", flexDirection: "column", gap: 10 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end" }}>
+                  <div className="nx-hex-avatar" style={{ width: 82, height: 82 }}>
+                    {inspectedMember.avatar_url ? (
+                      <img src={inspectedMember.avatar_url} alt={inspectedMember.username} className="nx-hex-avatar-inner" />
+                    ) : (
+                      <div className="nx-hex-avatar-inner" style={{ background: inspectedMember.avatar_color || "#5865f2", fontSize: 30 }}>
+                        {(inspectedMember.username || "U")[0].toUpperCase()}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-              {inspectedMember.activity?.name && (
-                <div style={{ fontSize: 12, color: "#4ade80", fontWeight: 600 }}>🎮 Playing {inspectedMember.activity.name}</div>
-              )}
-              {inspectedMember.bio && (
-                <div style={{ fontSize: 12.5, color: "#cbd5e1", background: "rgba(255,255,255,0.04)", padding: "8px 10px", borderRadius: 10 }}>
-                  {inspectedMember.bio}
+
+                <div style={{ display: "flex", alignItems: "baseline", gap: 6, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 18, fontWeight: 800, color: "#f8fafc" }}>{inspectedMember.username}</span>
+                  <span style={{ fontSize: 12, color: "#fbbf24", fontWeight: 700 }}>• Lv. {lvl} (Gold Tier)</span>
                 </div>
-              )}
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
-                {inspectedMember.id !== currentUser.id && (
-                  <button type="button" className="miscord-btn primary" onClick={() => openDirectMessage(inspectedMember)}>
-                    Message
-                  </button>
+
+                <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                  <div style={{ fontSize: 11.5, color: "#cbd5e1", fontWeight: 600 }}>
+                    {xp.toLocaleString()} / {nextXp.toLocaleString()} XP
+                  </div>
+                  <div className="nx-xp-track">
+                    <div className="nx-xp-fill" style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+
+                {inspectedMember.activity?.name && (
+                  <div style={{ fontSize: 12, color: "#e2e8f0", fontWeight: 600 }}>
+                    🎮 Playing {inspectedMember.activity.name}
+                  </div>
                 )}
-                {isOwnerOfActiveHub && inspectedMember.id !== currentUser.id && (
-                  <button type="button" className="miscord-btn danger" onClick={() => handleKickMember(inspectedMember)}>
-                    {t.kickMember}
-                  </button>
-                )}
-                <button type="button" className="miscord-btn" onClick={() => setInspectedMember(null)}>
-                  {t.close}
-                </button>
+
+                <div style={{ fontSize: 12, color: "#94a3b8" }}>
+                  {inspectedMember.bio || `${t.profileCreated} ${formatCreatedDate(inspectedMember, activeLang)}`}
+                </div>
+
+                <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 4 }}>
+                  {inspectedMember.id !== currentUser.id && (
+                    <button
+                      type="button"
+                      className="miscord-btn"
+                      style={{ width: "100%", padding: "9px 0", borderRadius: 10, background: "rgba(255,255,255,0.07)", fontWeight: 700 }}
+                      onClick={() => openDirectMessage(inspectedMember)}
+                    >
+                      💬 Message
+                    </button>
+                  )}
+                  {isOwnerOfActiveHub && inspectedMember.id !== currentUser.id ? (
+                    <button
+                      type="button"
+                      className="miscord-btn danger"
+                      style={{ width: "100%", padding: "9px 0", borderRadius: 10 }}
+                      onClick={() => handleKickMember(inspectedMember)}
+                    >
+                      {t.kickMember}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="miscord-btn"
+                      style={{ width: "100%", padding: "9px 0", borderRadius: 10, background: "rgba(255,255,255,0.05)" }}
+                      onClick={() => setInspectedMember(null)}
+                    >
+                      View Full Profile
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {voiceContextMenu && (
         <div

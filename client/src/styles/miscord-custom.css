@@ -877,3 +877,37 @@ select option {
   color: #fbbf24;
   border: 1px solid rgba(251, 191, 36, 0.35);
 }
+/* === NEXUS POLYGON AVATAR & PROFILE POPUP === */
+.nx-hex-avatar {
+  clip-path: polygon(50% 0%, 95% 25%, 95% 75%, 50% 100%, 5% 75%, 5% 25%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #22d3ee, #6366f1, #a855f7);
+  padding: 2.5px;
+  flex-shrink: 0;
+}
+.nx-hex-avatar-inner {
+  clip-path: polygon(50% 0%, 95% 25%, 95% 75%, 50% 100%, 5% 75%, 5% 25%);
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  color: #fff;
+  background: #14192b;
+}
+.nx-xp-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.nx-xp-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #5865f2, #a855f7);
+}
